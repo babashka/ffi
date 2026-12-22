@@ -173,47 +173,46 @@
 
 (deftype Resolved [lib f])
 
-(definterface Resolver
-  (resolved []))
+(defn- current-binding
+  "Returns the binding for the current value of ref."
+  ^clojure.lang.IFn [^clojure.lang.IDeref ref make ^clojure.lang.Volatile current]
+  (let [lib (.deref ref)
+        ^Resolved r (.deref current)]
+    (if (and r (identical? lib (.-lib r)))
+      (.-f r)
+      (let [f (make (fn [] lib))]
+        (.reset current (Resolved. lib f))
+        f))))
 
-;; Calls the binding made for the current value of ref. A thread that races
-;; on a new value makes its own binding.
-(deftype Following [^clojure.lang.IDeref ref make shown m ^:unsynchronized-mutable ^Resolved current]
-  Resolver
-  (resolved [_]
-    (let [lib (.deref ref)
-          r current]
-      (if (and r (identical? lib (.-lib r)))
-        (.-f r)
-        (let [f (make (fn [] lib))]
-          (set! current (Resolved. lib f))
-          f))))
+;; Calls the binding made for the current value of ref. Threads that see a new
+;; value at the same time can each make a binding, and the last one is kept.
+(deftype Following [ref make shown m current]
   clojure.lang.Fn
   clojure.lang.IFn
-  (invoke [this] (.invoke ^clojure.lang.IFn (.resolved this)))
-  (invoke [this a0] (.invoke ^clojure.lang.IFn (.resolved this) a0))
-  (invoke [this a0 a1] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1))
-  (invoke [this a0 a1 a2] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2))
-  (invoke [this a0 a1 a2 a3] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3))
-  (invoke [this a0 a1 a2 a3 a4] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4))
-  (invoke [this a0 a1 a2 a3 a4 a5] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19))
+  (invoke [_] (.invoke (current-binding ref make current)))
+  (invoke [_ a0] (.invoke (current-binding ref make current) a0))
+  (invoke [_ a0 a1] (.invoke (current-binding ref make current) a0 a1))
+  (invoke [_ a0 a1 a2] (.invoke (current-binding ref make current) a0 a1 a2))
+  (invoke [_ a0 a1 a2 a3] (.invoke (current-binding ref make current) a0 a1 a2 a3))
+  (invoke [_ a0 a1 a2 a3 a4] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4))
+  (invoke [_ a0 a1 a2 a3 a4 a5] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19))
   (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 more]
     (.applyTo this (concat [a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (seq more))))
-  (applyTo [this args] (.applyTo ^clojure.lang.IFn (.resolved this) args))
+  (applyTo [_ args] (.applyTo (current-binding ref make current) args))
   (call [this] (.invoke this))
   (run [this] (.invoke this))
   clojure.lang.IObj
@@ -1237,7 +1236,7 @@
             (not (generated-class? argtypes rettype)))
      (let [make (fn [lib] (bind-cfn lib sym argtypes rettype))
            shown (make lib)]
-       (Following. lib make shown (meta shown) nil))
+       (Following. lib make shown (meta shown) (volatile! nil)))
      (bind-cfn lib sym argtypes rettype))))
 
 (defn- fixed-cfn
