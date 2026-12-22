@@ -1,0 +1,38 @@
+{:artifacts
+ [{:os :macos,
+   :arch :aarch64,
+   :url
+   "https://github.com/babashka/native-artifacts/releases/download/tinycc-3d75aa8-1/tinycc-3d75aa8-macos-aarch64.zip",
+   :sha256
+   "469f974754dbba7ba361cf11a88b7eb6f856d21eeecb038e921f097ce262cae7",
+   :file "tinycc-3d75aa8-macos-aarch64/lib/libtcc.dylib"}
+  {:os :macos,
+   :arch :x86_64,
+   :url
+   "https://github.com/babashka/native-artifacts/releases/download/tinycc-3d75aa8-1/tinycc-3d75aa8-macos-x86_64.zip",
+   :sha256
+   "e197fa73362dbab6c04f42a680570855c6a2dca1b42d72bc6137b6f878dfb901",
+   :file "tinycc-3d75aa8-macos-x86_64/lib/libtcc.dylib"}
+  {:os :linux,
+   :arch :aarch64,
+   :libc :glibc,
+   :url
+   "https://github.com/babashka/native-artifacts/releases/download/tinycc-3d75aa8-1/tinycc-3d75aa8-linux-aarch64.zip",
+   :sha256
+   "3e07bd96e911beef3d77e59e68e868c643e12c2353c4732011ffb456a244f835",
+   :file "tinycc-3d75aa8-linux-aarch64/lib/libtcc.so"}
+  {:os :linux,
+   :arch :x86_64,
+   :libc :glibc,
+   :url
+   "https://github.com/babashka/native-artifacts/releases/download/tinycc-3d75aa8-1/tinycc-3d75aa8-linux-x86_64.zip",
+   :sha256
+   "cfc157ea6316221c6382eb568932e89c349b3adbe24a1dff5cda8eb0159cce3a",
+   :file "tinycc-3d75aa8-linux-x86_64/lib/libtcc.so"}
+  {:os :windows,
+   :arch :x86_64,
+   :url
+   "https://github.com/babashka/native-artifacts/releases/download/tinycc-3d75aa8-1/tinycc-3d75aa8-windows-x86_64.zip",
+   :sha256
+   "fec094ae92b56eb7a93d006526cc511d003b4abe35042b63fb9dfea3e310cabc",
+   :file "tinycc-3d75aa8-windows-x86_64/lib/libtcc.dll"}]}

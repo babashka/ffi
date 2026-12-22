@@ -1,7 +1,7 @@
 # Examples
 
 Each of these uses `babashka.ffi` and runs on either host.
-The raylib examples also use
+The raylib examples and `tcc.clj` also use
 [babashka.artifact](https://github.com/babashka/babashka.artifact).
 `javascriptcore.clj` also needs squint. In babashka it adds the dep with
 `add-deps`. On the JVM, put squint on the classpath. `quickjs.clj` uses
@@ -77,6 +77,9 @@ The guide in [doc/guide.md](../doc/guide.md) explains the API these use.
   SDL3 package of your distribution). On macOS the JVM run needs
   `-XstartOnFirstThread` as well, because SDL uses thread 0 for the Cocoa
   event loop.
+- `tcc.clj` compiles C functions in memory with TinyCC and calls them. The C
+  code calls Clojure functions back. It downloads libtcc on first use. On Linux
+  it needs the C library development files, such as libc6-dev.
 - `libusb.cljc` lists the USB devices with their IDs and names, like
   `lsusb` (`brew install libusb`, or the libusb package of your
   distribution).
