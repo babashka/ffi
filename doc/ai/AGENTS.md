@@ -56,6 +56,8 @@ API listing is API.md, and the decisions are in doc/ai/adr/.
   would have kept this to one file.
 - test-resources/struct_lib.c: fixture for struct-by-value tests, compiled
   into target/ when cc or cl is on PATH.
+- test-resources/version_lib.c: fixture for library-reference-test, compiled
+  twice into target/, with VERSION 1 and 2.
 - examples/: runnable scripts, each on both hosts.
 
 Babashka consumes this repository as a git submodule. In this checkout .git
@@ -65,6 +67,10 @@ is a file, and worktrees live under babashka's .git/modules/ffi.
 
 cfn picks the path once, when the binding is made. The binding's metadata
 names it as :babashka.ffi/backend.
+
+A binding with an atom or var as :library resolves its symbol again after the
+value changes. The Binding type in ffi.clj does this for every path, and cfn
+does it in ffi.cljs. See ADR 0013.
 
 | Signature | JVM | Native image |
 |---|---|---|

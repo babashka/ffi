@@ -1160,3 +1160,131 @@
       (when (fs/exists? "/proc/self/exe")
         (testing "the running JVM is not static"
           (is (false? (static-elf? "/proc/self/exe"))))))))
+
+;; -- a library value that changes ---------------------------------------------
+
+(def version-libs
+  "The library maps of version_lib.c with VERSION 1 and 2, or a string with
+  the cause of a skip."
+  (delay
+    (let [windows? (str/starts-with? (System/getProperty "os.name") "Windows")
+          mac? (str/starts-with? (System/getProperty "os.name") "Mac")
+          src (fs/path "test-resources" "version_lib.c")]
+      (if-not (fs/exists? src)
+        (str "the fixture source is not under " (fs/absolutize src))
+        (try
+          (fs/create-dirs "target")
+          (mapv (fn [version]
+                  (let [out (fs/path "target" (str "libversion-" version
+                                                   (cond windows? ".dll" mac? ".dylib" :else ".so")))]
+                    (fs/delete-if-exists out)
+                    (if windows?
+                      (p/check (p/sh "cl" "/nologo" "/LD" (str "/DVERSION=" version) (str src)
+                                     (str "/Fe:" out) (str "/Fo:" out ".obj")))
+                      (p/check (p/sh "cc" "-shared" "-fPIC" (str "-DVERSION=" version)
+                                     "-o" (str out) (str src))))
+                    (ffi/load-library (str (fs/absolutize out)))))
+                [1 2])
+          (catch Exception e (str "the fixture did not compile: " (ex-message e))))))))
+
+(def library-var nil)
+
+(defn- error-message [f]
+  (try (f) nil (catch Exception e (ex-message e))))
+
+;; babashka runs this after it updates babashka.ffi
+(when-not (System/getProperty "babashka.version")
+  (deftest library-reference-test
+    (if (string? @version-libs)
+      (println "library reference skipped:" @version-libs)
+      (let [[lib1 lib2] @version-libs
+            lib (atom lib1)
+            version (ffi/cfn lib "lib_version" [] :int)
+            swap (ffi/cfn lib "lib_swap" [p2] p2)]
+        (testing "every kind of binding calls the library in the atom"
+          (let [length (ffi/cfn lib "lib_strlen" [:string] :int)
+                sum (ffi/cfn lib "lib_sum" [:int :&] :int)
+                sum-2 (ffi/cfn lib "lib_sum" [:int :& :int :int] :int)
+                call-all (fn [] [(version) (length "abc") (swap {:x 1 :y 5}) (sum 2 3 4) (sum-2 2 3 4)])]
+            (reset! lib lib1)
+            (is (= [1 103 {:x 5 :y 1} 107 107] (call-all)))
+            (reset! lib lib2)
+            (is (= [2 203 {:x 5 :y 2} 207 207] (call-all)))))
+        (testing "a var as :library follows the root value"
+          (alter-var-root #'library-var (constantly lib1))
+          (let [f (ffi/cfn #'library-var "lib_version" [] :int)]
+            (is (= 1 (f)))
+            (alter-var-root #'library-var (constantly lib2))
+            (is (= 2 (f)))))
+        (testing "a map, delay, function or pointer keeps the first library"
+          (reset! lib lib1)
+          (let [fs (mapv #(ffi/cfn % "lib_version" [] :int) [@lib (delay @lib) (fn [] @lib)])
+                fs (conj fs (ffi/cfn (ffi/find-symbol @lib "lib_version") [] :int))]
+            (is (= [1 1 1 1] (mapv #(%) fs)))
+            (reset! lib lib2)
+            (is (= [1 1 1 1] (mapv #(%) fs)))))
+        (testing "a volatile as :library keeps the first library"
+          (let [current (volatile! lib1)
+                f (ffi/cfn current "lib_version" [] :int)]
+            (is (= 1 (f)))
+            (vreset! current lib2)
+            (is (= 1 (f)))))
+        (when-not (System/getProperty "babashka.version")
+          (testing "a custom IDeref as :library is read once and keeps the first library"
+            (doseq [[sym argtypes rettype args expected] [["lib_version" [] :int [] 1]
+                                                          ["lib_swap" [p2] p2 [{:x 1 :y 5}] {:x 5 :y 1}]]]
+              (let [reads (atom 0)
+                    current (atom lib1)
+                    custom (reify clojure.lang.IDeref
+                             (deref [_] (swap! reads inc) (into {} @current)))
+                    f (ffi/cfn custom sym argtypes rettype)]
+                (is (= expected (apply f args)))
+                (reset! current lib2)
+                (is (= expected (apply f args)))
+                (is (= 1 @reads))))))
+        (testing "a missing symbol or library throws, and the next library works"
+          (reset! lib (dissoc lib1 :lookup))
+          (is (re-find #":library must be" (error-message version)))
+          (is (re-find #":library must be" (error-message #(swap {:x 1 :y 5}))))
+          (reset! lib nil)
+          (is (re-find #":library must be" (error-message version)))
+          (reset! lib lib1)
+          (is (= [1 {:x 5 :y 1}] [(version) (swap {:x 1 :y 5})])))
+        (testing "metadata, printing and arity errors match a binding with a library map"
+          (doseq [[f sym argtypes rettype] [[version "lib_version" [] :int] [swap "lib_swap" [p2] p2]]
+                  :let [g (ffi/cfn lib1 sym argtypes rettype)]]
+            (is (= [(meta g) (str g) (error-message #(g 1 2))]
+                   [(meta f) (str f) (error-message #(f 1 2))]))
+            (is (= {:probe true} (meta (with-meta f {:probe true}))))))
+        (testing "a call that is running finishes in the old library"
+          (reset! lib lib1)
+          (with-open [arena (ffi/confined-arena)]
+            (let [apply-fn (ffi/cfn lib "lib_apply" [:pointer :int] :int)
+                  cb (ffi/callback arena (fn [x] (reset! lib lib2) (+ x (* 10 (version)))) [:int] :int)]
+              (is (= [(+ 5 20 1) 2] [(apply-fn cb 5) (version)])))))
+        (testing "a thread that sees a new library calls the new library"
+          (reset! lib lib1)
+          (let [generation (atom 0)
+                stop (atom false)
+                threads (mapv (fn [_]
+                                (future
+                                  (loop [wrong 0]
+                                    (if @stop
+                                      wrong
+                                      (let [before @generation
+                                            v (version)
+                                            y (:y (swap {:x 1 :y 5}))
+                                            expected (inc (mod (quot before 2) 2))]
+                                        (recur (if (and (even? before)
+                                                        (= before @generation)
+                                                        (not= [expected expected] [v y]))
+                                                 (inc wrong)
+                                                 wrong)))))))
+                              (range 4))]
+            (dotimes [i 300]
+              (swap! generation inc)
+              (reset! lib (if (even? i) lib2 lib1))
+              (swap! generation inc)
+              (Thread/sleep 0 200000))
+            (reset! stop true)
+            (is (= [0 0 0 0] (mapv deref threads)))))))))

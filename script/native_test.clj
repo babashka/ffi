@@ -45,6 +45,11 @@
                       (str/starts-with? (System/getProperty "os.name") "Mac") "libffistructs.dylib"
                       :else "libffistructs.so"))))
 
+(def version-libs
+  (mapv #(str (fs/path "target" (str "version-" % (if (fs/windows?) ".dll" ".so")))) [1 2]))
+
+(def version-fixture (str (fs/path "test-resources" "version_lib.c")))
+
 (def fixture (str (fs/path "test-resources" "struct_lib.c")))
 
 (def libffi
@@ -75,7 +80,12 @@
       (if (fs/windows?)
         (p/shell "cl" "/nologo" "/LD" fixture (str "/Fe:" lib)
                  (str "/Fo:" (fs/path "target" "ffistructs.obj")))
-        (p/shell "cc" "-shared" "-fPIC" "-o" lib fixture)))
+        (p/shell "cc" "-shared" "-fPIC" "-o" lib fixture))
+      (doseq [[version out] (map vector [1 2] version-libs)]
+        (if (fs/windows?)
+          (p/shell "cl" "/nologo" "/LD" (str "/DVERSION=" version) version-fixture
+                   (str "/Fe:" out) (str "/Fo:" out ".obj"))
+          (p/shell "cc" "-shared" "-fPIC" (str "-DVERSION=" version) "-o" out version-fixture))))
 
     (step "javac")
     (let [sdk (classpath :native)
@@ -121,7 +131,9 @@
                "babashka.ffi.native_test"])))
 
     (step "running the image")
-    (p/shell (str (fs/absolutize image)) (if static? "--static" lib))))
+    (if static?
+      (p/shell (str (fs/absolutize image)) "--static")
+      (apply p/shell (str (fs/absolutize image)) lib version-libs))))
 
 (when (= *file* (System/getProperty "babashka.file"))
   (apply -main *command-line-args*))
