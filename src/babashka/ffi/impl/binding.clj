@@ -21,7 +21,7 @@
   babashka.ffi loads this namespace while it loads itself, on the JVM only,
   through requiring-resolve on a quoted symbol. A static require would make
   it reachable in a native image. Do not require this namespace directly."
-  (:import [clojure.lang IFn IPersistentMap]
+  (:import [clojure.lang IDeref IFn IPersistentMap Util]
            [java.lang.classfile ClassBuilder ClassFile CodeBuilder]
            [java.lang.constant ClassDesc ConstantDescs MethodTypeDesc]
            [java.lang.foreign Linker MemorySegment SegmentAllocator]
@@ -80,6 +80,33 @@
                      (.bindTo install)
                      (.asType (MethodType/methodType MethodHandle ^"[Ljava.lang.Class;" (make-array Class 0))))]
     (.setTarget site (MethodHandles/foldArguments (MethodHandles/invoker t) resolver))
+    (.dynamicInvoker site)))
+
+(def ^:private ^"[Ljava.lang.Class;" no-classes (make-array Class 0))
+
+(defn- following-invoker
+  "Returns a handle of type t that calls the handle resolve returns for the
+  value of ref. A call that finds another value resolves again."
+  ^MethodHandle [^MethodType t ^IDeref ref resolve]
+  (let [site (MutableCallSite. t)
+        lookup (MethodHandles/lookup)
+        ;; constants to the JIT, so the guard costs one read of ref
+        value (.bindTo (.findVirtual lookup IDeref "deref" (MethodType/methodType Object no-classes)) ref)
+        same (.findStatic lookup Util "identical"
+                          (MethodType/methodType Boolean/TYPE ^"[Ljava.lang.Class;" (into-array Class [Object Object])))
+        resolve-and-call (volatile! nil)
+        install (fn []
+                  (let [lib (.deref ref)
+                        ^MethodHandle h (resolve lib)
+                        same-lib (-> (MethodHandles/insertArguments same 1 (object-array [lib]))
+                                     (MethodHandles/foldArguments value))]
+                    (.setTarget site (MethodHandles/guardWithTest same-lib h @resolve-and-call))
+                    h))
+        resolver (-> (.findVirtual lookup IFn "invoke" (MethodType/methodType Object no-classes))
+                     (.bindTo install)
+                     (.asType (MethodType/methodType MethodHandle no-classes)))]
+    (vreset! resolve-and-call (MethodHandles/foldArguments (MethodHandles/invoker t) resolver))
+    (.setTarget site @resolve-and-call)
     (.dynamicInvoker site)))
 
 ;; Coercers return a primitive long and the return fn takes one, through
@@ -292,14 +319,14 @@
   arity. cs holds one coercer per argument, ret converts the result, m is
   the metadata. sym, argtypes and rettype name the binding in errors and
   printing, through the :arity-ex and :binding-string fns in helpers. The
-  handle resolves on the first call."
-  [pd ^objects cs ret m sym argtypes rettype {:keys [arity-ex binding-string]}]
+  handle resolves on the first call. An :invoker in helpers replaces pd."
+  [pd ^objects cs ret m sym argtypes rettype {:keys [arity-ex binding-string invoker]}]
   (let [n (alength cs)
         void? (= :void rettype)
         ;; Displayed argtypes can include :&.
         info {:sym sym :argtypes argtypes :rettype rettype :arity n}
         data (object-array
-              [(lazy-invoker (long-type n void?) #(force pd))
+              [(or invoker (lazy-invoker (long-type n void?) #(force pd)))
                (fn [info got] (throw (arity-ex (:sym info) (:arity info) got)))
                (fn [info] (binding-string (:sym info) (:argtypes info) (:rettype info)))])
         cls (.lookupClass (.defineHiddenClassWithClassData (MethodHandles/lookup)
@@ -474,14 +501,14 @@
   "Creates a JVM binding with declared types for up to 20 arguments.
   helpers holds the babashka.ffi fns :carrier,
   :arg-coercer, :narrow-ret, :with-string-args, :descriptor,
-  :require-symbol, :linker, :arity-ex, :binding-string and
-  :binding-with-meta.
+  :require-symbol, :linker, :arity-ex, :binding-string,
+  :binding-with-meta and :follows?.
 
   opts accepts :first-variadic for the number of fixed parameters.
   :sym and :argtypes override the symbol and signature in errors and printing."
   ([helpers lib sym argtypes rettype] (jvm-cfn helpers lib sym argtypes rettype nil))
   ([{:keys [carrier arg-coercer narrow-ret with-string-args descriptor require-symbol linker
-            binding-with-meta]
+            binding-with-meta follows?]
      :as helpers}
     lib sym argtypes rettype {:keys [first-variadic] :as opts}]
    (let [m {:babashka.ffi/backend :ffm}
@@ -491,13 +518,19 @@
                    (into-array java.lang.foreign.Linker$Option
                                [(java.lang.foreign.Linker$Option/firstVariadicArg (int first-variadic))])
                    (make-array java.lang.foreign.Linker$Option 0))
-         pd (delay
-              (long-bits-handle carrier
-                                (.downcallHandle ^Linker (linker)
-                                                 (require-symbol lib sym)
-                                                 (descriptor argtypes rettype)
-                                                 options)
-                                argtypes rettype))
+         resolve (fn [lib]
+                   (long-bits-handle carrier
+                                     (.downcallHandle ^Linker (linker)
+                                                      (require-symbol lib sym)
+                                                      (descriptor argtypes rettype)
+                                                      options)
+                                     argtypes rettype))
+         pd (delay (resolve lib))
+         helpers (cond-> helpers
+                   (and (string? sym) (follows? lib))
+                   (assoc :invoker
+                          (following-invoker (long-type (count argtypes) (= :void rettype)) lib
+                                             (fn [value] (resolve (fn [] value))))))
          fixed (make-binding pd
                              (object-array (map #(bits-coercer carrier arg-coercer %) argtypes))
                              (bits-ret-fn narrow-ret rettype)

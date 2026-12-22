@@ -5,6 +5,7 @@ Clojure, babashka and Node.js.
 
 ## Unreleased
 
+- **Breaking**: on the JVM and in babashka, a binding with an atom or var as `:library` uses the new library after the value changes. Pass the library map to keep one library
 - [#74](https://github.com/babashka/ffi/issues/74): a statically linked executable throws an error that names static linking when it cannot load a library
 
 ## 0.1.3 (2026-11-09)

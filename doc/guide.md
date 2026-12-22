@@ -259,8 +259,40 @@ the application can call a version that you did not select.
 At the first call, the binding gets the library and resolves the symbol. The
 binding keeps the function address.
 
-A function or `delay` can refer to a library that loads later. Changes to the
-library value after the first call do not change the binding.
+A function or `delay` can refer to a library that loads later. The binding
+uses the value of the first call.
+
+To load a new build of a library from the REPL, hold the library map in an
+atom. After the value of the atom or var changes, the next call resolves the
+symbol in the new library:
+
+```clojure
+(def lib (atom (ffi/load-library "target/libdemo-1.so")))
+
+(defcfn version {:library lib} "version" [] :int)
+
+(version)
+;;=> 1
+
+(reset! lib (ffi/load-library "target/libdemo-2.so"))
+
+(version)
+;;=> 2
+```
+
+Load each build from a new path. Loading the same path again returns the
+library that is already loaded. The old library stays loaded, and its global
+variables, pointers and callbacks do not move to the new library.
+
+Evaluate the `defcfn` form again if the C signature changed.
+
+To free memory with the library that allocated it, pass the library map:
+
+```clojure
+(def free-item (ffi/cfn @lib "free_item" [:pointer] :void))
+```
+
+On Node.js, a binding keeps the library of the first call.
 
 ### Define a wrapper with `defcfn`
 

@@ -166,6 +166,66 @@
 
 (alter-meta! #'->Binding assoc :private true)
 
+(defn- follows?
+  "Returns true if the value of lib can change, as with an atom or a var."
+  [lib]
+  (and (instance? clojure.lang.IDeref lib)
+       (not (instance? clojure.lang.IPending lib))))
+
+(deftype Resolved [lib f])
+
+(definterface Resolver
+  (resolved []))
+
+;; Calls the binding made for the current value of ref. A thread that races
+;; on a new value makes its own binding.
+(deftype Following [^clojure.lang.IDeref ref make shown m ^:unsynchronized-mutable ^Resolved current]
+  Resolver
+  (resolved [_]
+    (let [lib (.deref ref)
+          r current]
+      (if (and r (identical? lib (.-lib r)))
+        (.-f r)
+        (let [f (make (fn [] lib))]
+          (set! current (Resolved. lib f))
+          f))))
+  clojure.lang.Fn
+  clojure.lang.IFn
+  (invoke [this] (.invoke ^clojure.lang.IFn (.resolved this)))
+  (invoke [this a0] (.invoke ^clojure.lang.IFn (.resolved this) a0))
+  (invoke [this a0 a1] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1))
+  (invoke [this a0 a1 a2] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2))
+  (invoke [this a0 a1 a2 a3] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3))
+  (invoke [this a0 a1 a2 a3 a4] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4))
+  (invoke [this a0 a1 a2 a3 a4 a5] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (.invoke ^clojure.lang.IFn (.resolved this) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19))
+  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 more]
+    (.applyTo this (concat [a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (seq more))))
+  (applyTo [this args] (.applyTo ^clojure.lang.IFn (.resolved this) args))
+  (call [this] (.invoke this))
+  (run [this] (.invoke this))
+  clojure.lang.IObj
+  (meta [_] m)
+  (withMeta [_ m2] (Following. ref make shown m2 current))
+  Object
+  (toString [_] (str shown)))
+
+(alter-meta! #'->Resolved assoc :private true)
+(alter-meta! #'->Following assoc :private true)
+
 (defn- binding-with-meta
   "Wraps binding f in a Binding: meta m, the symbol and signature for
   errors and printing. A variadic signature leaves the arity check to f."
@@ -1097,6 +1157,35 @@
                            " A struct that holds a union is not passed by value either.")
                       {:argtypes argtypes :rettype rettype})))))
 
+(defn- bind-cfn
+  "Returns the binding of a valid signature. The mechanism depends on the
+  signature and the host."
+  [lib sym argtypes rettype]
+  (let [[fixed tail :as variadic] (check-variadic-marker argtypes)
+        ;; any vector on a type position is a layout; layout-of says which
+        ;; kinds exist
+        structs? (or (vector? rettype) (boolean (some vector? argtypes)))]
+    (cond
+      ;; a declared tail shape is resolved once, here, like a fixed
+      ;; signature; only the calling convention is variadic. See ADR 0007.
+      (and variadic (seq tail))
+      (declared-variadic-cfn lib sym fixed tail rettype structs?)
+      variadic (variadic-cfn lib sym fixed argtypes rettype structs?)
+      ;; the FFM linker builds a struct handle at run time, so the JVM needs
+      ;; no libffi for this. An image cannot, and calls libffi instead.
+      structs? (if native-image?
+                 (libffi-cfn lib sym argtypes rettype)
+                 (struct-ffm-cfn lib sym argtypes rettype))
+      :else (fixed-cfn lib sym argtypes rettype))))
+
+(defn- generated-class?
+  "Returns true if jvm-cfn makes the binding of this signature."
+  [argtypes rettype]
+  (and (not native-image?)
+       (not= :& (last argtypes))
+       (not-any? vector? (cons rettype argtypes))
+       (<= (count (remove #{:&} argtypes)) (long max-class-arity))))
+
 (defn cfn
   "Creates a Clojure function that calls the C function sym. sym is a C symbol
   name or a function pointer. argtypes is a vector of argument types. rettype
@@ -1139,22 +1228,14 @@
                             (pr-str argtypes))
                        {:argtypes argtypes :rettype rettype}))))
    (check-by-value! argtypes rettype)
-   (let [[fixed tail :as variadic] (check-variadic-marker argtypes)
-         ;; any vector on a type position is a layout; layout-of says which
-         ;; kinds exist
-         structs? (or (vector? rettype) (boolean (some vector? argtypes)))]
-     (cond
-       ;; a declared tail shape is resolved once, here, like a fixed
-       ;; signature; only the calling convention is variadic. See ADR 0007.
-       (and variadic (seq tail))
-       (declared-variadic-cfn lib sym fixed tail rettype structs?)
-       variadic (variadic-cfn lib sym fixed argtypes rettype structs?)
-       ;; the FFM linker builds a struct handle at run time, so the JVM needs
-       ;; no libffi for this. An image cannot, and calls libffi instead.
-       structs? (if native-image?
-                  (libffi-cfn lib sym argtypes rettype)
-                  (struct-ffm-cfn lib sym argtypes rettype))
-       :else (fixed-cfn lib sym argtypes rettype)))))
+   (if (and (string? sym)
+            (follows? lib)
+            ;; the generated class follows lib itself
+            (not (generated-class? argtypes rettype)))
+     (let [make (fn [lib] (bind-cfn lib sym argtypes rettype))
+           shown (make lib)]
+       (Following. lib make shown (meta shown) nil))
+     (bind-cfn lib sym argtypes rettype))))
 
 (defn- fixed-cfn
   [lib sym argtypes rettype]
@@ -1180,6 +1261,7 @@
                    :with-string-args with-string-args
                    :descriptor descriptor
                    :require-symbol require-symbol
+                   :follows? follows?
                    :linker (fn [] @linker*)
                    :arity-ex arity-ex
                    :binding-string binding-string
@@ -1305,7 +1387,9 @@
         [:string :pointer] :int)
 
   The value can be a library map or a function that returns one. It can also
-  be an IDeref object that holds a library map.
+  be a delay, atom or var that holds a library map.
+  A binding keeps the library of its first call.
+  With an atom or var, a call after the value changes uses the new library.
 
   Without :library, a binding searches all loaded libraries. Then it searches
   the default system lookup. A system library with the same name can supply

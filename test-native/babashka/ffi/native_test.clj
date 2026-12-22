@@ -270,6 +270,30 @@
         (check-throws "a callback with eight arguments" #"libffi"
                       #(ffi/callback (ffi/global-arena) + (vec (repeat 8 :int)) :int))))
 
+    (println "a library in an atom")
+    (let [[lib1 lib2] (map ffi/load-library (rest args))
+          lib (atom lib1)
+          version (ffi/cfn lib "lib_version" [] :int)
+          length (ffi/cfn lib "lib_strlen" [:string] :int)
+          pinned (ffi/cfn @lib "lib_version" [] :int)
+          p2 [:struct [[:x :int] [:y :int]]]
+          swap (when libffi? (ffi/cfn lib "lib_swap" [p2] p2))
+          sum (when libffi? (ffi/cfn lib "lib_sum" [:int :&] :int))
+          sum-2 (when libffi? (ffi/cfn lib "lib_sum" [:int :& :int :int] :int))
+          struct-and-variadic #(when libffi? [(swap {:x 1 :y 5}) (sum 2 3 4) (sum-2 2 3 4)])]
+      (check "the binding goes through a trampoline"
+             :trampoline (:babashka.ffi/backend (meta version)))
+      (check "the first library" [1 103 1] [(version) (length "abc") (pinned)])
+      (check "a struct and a variadic call in the first library"
+             (when libffi? [{:x 5 :y 1} 107 107]) (struct-and-variadic))
+      (reset! lib lib2)
+      (check "the second library, and a library map keeps the first"
+             [2 203 1] [(version) (length "abc") (pinned)])
+      (check "a struct and a variadic call in the second library"
+             (when libffi? [{:x 5 :y 2} 207 207]) (struct-and-variadic))
+      (reset! lib nil)
+      (check-throws "an empty atom throws" #":library must be" version))
+
     (println "static linking")
     (check "a dynamically linked image is not static" false
            (boolean @@#'ffi/static-executable?))

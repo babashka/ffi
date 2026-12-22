@@ -55,7 +55,13 @@
                         :overrides (quote {babashka.ffi {->Place {:no-doc true}
                                                          Place {:no-doc true}
                                                          ->Binding {:no-doc true}
-                                                         Binding {:no-doc true}}})
+                                                         Binding {:no-doc true}
+                                                         ->Following {:no-doc true}
+                                                         Following {:no-doc true}
+                                                         ->Resolved {:no-doc true}
+                                                         Resolved {:no-doc true}
+                                                         Resolver {:no-doc true}
+                                                         resolved {:no-doc true}}})
                         :toc true
                         :var-links true
                         :var-pattern :wikilinks})}
