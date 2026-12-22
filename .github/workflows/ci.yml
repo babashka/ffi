@@ -30,6 +30,11 @@ jobs:
           key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
           restore-keys: deps-${{ runner.os }}-
 
+      # the babashka install script needs unzip
+      - name: Install unzip
+        if: runner.os == 'Windows'
+        run: choco install unzip -y
+
       # The download from objects.githubusercontent.com fails now and then
       # with curl exit 8, a reply curl cannot parse. Retrying clears it.
       - name: Install babashka dev build
