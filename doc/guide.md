@@ -19,6 +19,7 @@ Without either setting, the JDK warns about native access.
   - [Define a wrapper with `defcfn`](#define-a-wrapper-with-defcfn)
   - [Types](#types)
   - [Pass a struct by value](#pass-a-struct-by-value)
+- [Reload C code from the REPL](#reload-c-code-from-the-repl)
 - [Call a variadic function](#call-a-variadic-function)
 - [Use native memory](#use-native-memory)
   - [Memory allocated by C](#memory-allocated-by-c)
@@ -262,37 +263,9 @@ binding keeps the function address.
 A function or `delay` can refer to a library that loads later. The binding
 uses the value of the first call.
 
-To load a new build of a library from the REPL, hold the library map in an
-atom. After the value of the atom or var changes, the next call resolves the
-symbol in the new library:
-
-```clojure
-(def lib (atom (ffi/load-library "target/libdemo-1.so")))
-
-(defcfn version {:library lib} "version" [] :int)
-
-(version)
-;;=> 1
-
-(reset! lib (ffi/load-library "target/libdemo-2.so"))
-
-(version)
-;;=> 2
-```
-
-Load each build from a new path. Loading the same path again returns the
-library that is already loaded. The old library stays loaded, and its global
-variables, pointers and callbacks do not move to the new library.
-
-Evaluate the `defcfn` form again if the C signature changed.
-
-To free memory with the library that allocated it, pass the library map:
-
-```clojure
-(def free-item (ffi/cfn @lib "free_item" [:pointer] :void))
-```
-
-On Node.js, a binding keeps the library of the first call.
+With an atom or var, the next call after the value changes resolves the symbol
+in the new library. See
+[Reload C code from the REPL](#reload-c-code-from-the-repl).
 
 ### Define a wrapper with `defcfn`
 
@@ -439,6 +412,78 @@ after `:&`, and as the return type.
 
 A `:string` struct field follows the same [pointer-lifetime rules](#types) as a
 `:string` argument.
+
+## Reload C code from the REPL
+
+To run changed C code without restarting the process, hold the library map in
+an atom and load each build from a new path. For example, with this
+`c/demo.c`:
+
+```c
+int version(void) { return 1; }
+```
+
+Define a function that compiles the file and loads the result:
+
+```clojure
+(require '[babashka.ffi :as ffi :refer [defcfn]]
+         '[babashka.fs :as fs]
+         '[babashka.process :as p])
+
+(def lib (atom nil))
+
+(defn reload! []
+  (let [out (str "target/libdemo-" (System/currentTimeMillis) ".so")]
+    (fs/create-dirs "target")
+    (p/shell "cc" "-shared" "-fPIC" "-o" out "c/demo.c")
+    (reset! lib (ffi/load-library out))))
+
+(defcfn version {:library lib} "version" [] :int)
+```
+
+```clojure
+(reload!)
+(version)
+;;=> 1
+```
+
+Change `version` in `c/demo.c` to return 2 and reload:
+
+```clojure
+(reload!)
+(version)
+;;=> 2
+```
+
+Loading the same path again returns the library that is already loaded, so
+each build needs a new path.
+
+The old library stays loaded. Its global variables, pointers and callbacks do
+not move to the new library.
+
+If a C signature changes, evaluate its `defcfn` form again before the next
+call. A call with the old signature can crash the process.
+
+To free memory with the library that allocated it, bind the cleanup function
+to the library map at the time of the allocation:
+
+```clojure
+(defn make-item [arena]
+  (let [current @lib
+        item (ffi/cfn current "make_item" [] :pointer)
+        free-item (ffi/cfn current "free_item" [:pointer] :void)]
+    (ffi/reinterpret (item) 16 arena free-item)))
+```
+
+If the library does not change while the program runs, use a `delay` instead of
+an atom:
+
+```clojure
+(def lib (delay (ffi/load-library "target/libdemo.so")))
+```
+
+On Node.js, a binding keeps the library of the first call. Evaluate the
+`defcfn` forms again after a reload.
 
 ## Call a variadic function
 

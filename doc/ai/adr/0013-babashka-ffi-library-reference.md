@@ -54,7 +54,7 @@ Medians in ns on macOS, Apple silicon:
 - A binding with an atom or var no longer keeps the library of its first call.
   Code that needs that passes the library map.
 - A cleanup function with an atom frees memory of the old library with the
-  new library. Bind it with the library map.
+  new library. Bind it with the library map at the time of the allocation.
 - A changed C signature needs a new `defcfn`.
 - On Node.js a binding keeps the library of the first call. `ffi.cljs` is not
   changed.
