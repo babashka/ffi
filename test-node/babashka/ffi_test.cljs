@@ -585,6 +585,100 @@
         (is (thrown-with-msg? js/Error #"[:\"]?library\"? must be"
                               ((ffi/cfn :nope "zlibVersion" [] :string))))))))
 
+(def version-libs
+  "The library maps of version_lib.c with VERSION 1 and 2, or a string with
+  the cause of a skip."
+  (delay
+    (let [^js node-fs (js/process.getBuiltinModule "node:fs")
+          ^js child-process (js/process.getBuiltinModule "node:child_process")
+          ^js node-path (js/process.getBuiltinModule "node:path")
+          src "test-resources/version_lib.c"
+          ext (cond windows? ".dll" (= "darwin" js/process.platform) ".dylib" :else ".so")]
+      (try
+        (.mkdirSync node-fs "target" #js {:recursive true})
+        (mapv (fn [version]
+                (let [out (str "target/libversion-node-" version ext)]
+                  (.rmSync node-fs out #js {:force true})
+                  (if windows?
+                    (.execFileSync child-process "cl"
+                                   #js ["/nologo" "/LD" (str "/DVERSION=" version) src
+                                        (str "/Fe:" out) (str "/Fo:" out ".obj")])
+                    (.execFileSync child-process "cc"
+                                   #js ["-shared" "-fPIC" (str "-DVERSION=" version) "-o" out src]))
+                  (ffi/load-library (.resolve node-path out))))
+              [1 2])
+        (catch :default e (str "the fixture did not compile: " (.-message e)))))))
+
+(def ^:dynamic *library* nil)
+
+(defn- error-message [f]
+  (try (f) nil (catch :default e (.-message e))))
+
+(deftest library-reference-test
+  (if (string? @version-libs)
+    (println "library reference skipped:" @version-libs)
+    (let [[lib1 lib2] @version-libs
+          lib (atom lib1)
+          version (ffi/cfn lib "lib_version" [] :int)
+          length (ffi/cfn lib "lib_strlen" [:string] :int)]
+      (testing "a binding calls the library in the atom"
+        (is (= [1 103] [(version) (length "abc")]))
+        (reset! lib lib2)
+        (is (= [2 203] [(version) (length "abc")]))
+        (reset! lib lib1)
+        (is (= [1 103] [(version) (length "abc")])))
+      (testing "an unchanged atom keeps the resolved function"
+        (let [calls (ffi/cfn lib "lib_calls" [] :int)
+              n (calls)]
+          (is (= [(+ n 1) (+ n 2)] [(calls) (calls)]))))
+      ;; squint has no vars
+      (when-not squint?
+        (testing "a var as :library follows its value"
+          (let [f (ffi/cfn (var *library*) "lib_version" [] :int)]
+            (is (= [1 2 1] [(binding [*library* lib1] (f))
+                            (binding [*library* lib2] (f))
+                            (binding [*library* lib1] (f))]))
+            (is (ffi/pointer? (binding [*library* lib1] (ffi/find-symbol (var *library*) "lib_version")))))))
+      (testing "a map, delay or function keeps the first library"
+        (reset! lib lib1)
+        (let [fs (mapv (fn [l] (ffi/cfn l "lib_version" [] :int)) [@lib (delay @lib) (fn [] @lib)])]
+          (is (= [1 1 1] (mapv (fn [f] (f)) fs)))
+          (reset! lib lib2)
+          (is (= [1 1 1] (mapv (fn [f] (f)) fs)))))
+      ;; a squint volatile does not satisfy IDeref
+      (when-not squint?
+        (testing "a volatile keeps the first library"
+          (let [current (volatile! lib1)
+                f (ffi/cfn current "lib_version" [] :int)]
+            (is (= 1 (f)))
+            (vreset! current lib2)
+            (is (= 1 (f))))))
+      (testing "a custom IDeref is read once and keeps the first library"
+        (let [reads (atom 0)
+              current (atom lib1)
+              custom (reify IDeref
+                       (-deref [_] (swap! reads inc) (into {} @current)))
+              f (ffi/cfn custom "lib_version" [] :int)]
+          (is (= 1 (f)))
+          (reset! current lib2)
+          (is (= [1 1 1] [(f) (f) @reads]))))
+      (testing "an atom without a library throws, and the next library works"
+        (let [empty-lib (atom nil)
+              f (ffi/cfn empty-lib "lib_version" [] :int)]
+          (is (re-find #"library must be" (str (error-message f))))
+          (reset! empty-lib lib1)
+          (is (= 1 (f)))
+          (reset! empty-lib nil)
+          (is (re-find #"library must be" (str (error-message f))))
+          (reset! empty-lib lib2)
+          (is (= 2 (f)))))
+      (testing "metadata and arity errors match a binding with a library map"
+        (let [g (ffi/cfn lib1 "lib_strlen" [:string] :int)]
+          (is (= (meta g) (meta length)))
+          (is (string? (error-message length)))
+          (is (= [(error-message g) (error-message (fn [] (g "a" "b")))]
+                 [(error-message length) (error-message (fn [] (length "a" "b")))])))))))
+
 (defmethod t/report [:cljs.test/default :end-run-tests] [m]
   (when-not (t/successful? m)
     (set! (.-exitCode js/process) 1)))

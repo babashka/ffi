@@ -69,8 +69,8 @@ cfn picks the path once, when the binding is made. The binding's metadata
 names it as :babashka.ffi/backend.
 
 A binding with an atom or var as :library resolves its symbol again after the
-value changes. The Binding type in ffi.clj does this for every path. See
-ADR 0013.
+value changes. The Binding type in ffi.clj does this for every path, and cfn
+does it in ffi.cljs. See ADR 0013.
 
 | Signature | JVM | Native image |
 |---|---|---|

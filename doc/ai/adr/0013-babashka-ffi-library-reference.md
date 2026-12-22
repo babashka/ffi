@@ -37,6 +37,13 @@ one when the value changes. A `guardWithTest` in the `MutableCallSite` of the
 generated class was tried for scalar calls on the JVM. It saved 1 to 4 ns per
 call and needed a second mechanism.
 
+On Node.js a binding follows a `:library` value that satisfies `IWatchable` or
+is a `var?`. Atoms satisfy `IWatchable` under nbb, ClojureScript, shadow-cljs
+and squint, and vars do under nbb. A compiled ClojureScript var does not, so
+`var?` covers it. The check runs once, when the binding is made. In squint,
+`(var x)` is the value of `x`, so only an atom can be followed. A squint
+volatile does not satisfy `IDeref`, so the first call throws.
+
 ADR 0007 still applies: a call does not resolve unless the value changed.
 
 ## Cost
@@ -51,6 +58,8 @@ Medians in ns on macOS, Apple silicon:
 | native image, `add(int, int)` | 30.1 | 30.0 | 35.1 |
 | native image, 8 bindings in turn | 29.3 | 29.3 | 35.1 |
 | native image, a struct argument and return | 378 | 383 | 383 |
+| Node.js 26, ClojureScript `:advanced`, `lib_calls(void)` | 42 | 42 | 48 |
+| Node.js 26, nbb, `lib_calls(void)` | 78 | 81 | 100 |
 
 ## Consequences
 
@@ -63,5 +72,3 @@ Medians in ns on macOS, Apple silicon:
   has at the time of the call. This is not done. It would not cover a cleanup
   function that wraps the binding.
 - A changed C signature needs a new `defcfn`.
-- On Node.js a binding keeps the library of the first call. `ffi.cljs` is not
-  changed.

@@ -488,9 +488,6 @@ function with an atom calls the new library.
 If a C signature changes, evaluate its `defcfn` form again before the next
 call. A call with the old signature can crash the process.
 
-On Node.js, a binding keeps the library of the first call. Evaluate the
-`defcfn` forms again after a reload.
-
 ## Call a variadic function
 
 Put `:&` after the fixed argument types:
