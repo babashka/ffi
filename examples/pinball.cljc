@@ -1,6 +1,7 @@
 ;; Pinball in babashka, drawn with raylib through babashka.ffi.
 ;;
 ;;   bb pinball.cljc [seconds]
+;;   bb -m pinball [seconds]
 ;;   nbb --classpath ../src pinball.cljc [seconds]
 ;;
 ;; Z or LEFT flips left, X or RIGHT flips right, R restarts.
@@ -8,9 +9,13 @@
 ;; The physics is TheGeez's scittle pinball, after Ten Minute Physics:
 ;; https://thegeez.net/2023/03/01/pinball_scittle.html
 
-(require '[babashka.ffi :as ffi :refer [defcfn]])
+(ns pinball
+  (:require
+   #?(:clj [babashka.artifact :as artifact])
+   [babashka.ffi :as ffi :refer [defcfn]]))
 
-(ffi/load-system-library "raylib")
+#?(:clj (ffi/load-library (artifact/file 'org.babashka/ffi-examples-raylib))
+   :cljs (ffi/load-system-library "raylib"))
 
 (defn now-ms [] #?(:clj (System/currentTimeMillis) :cljs (js/Date.now)))
 (defn getenv [k] #?(:clj (System/getenv k) :cljs (unchecked-get js/process.env k)))
@@ -337,7 +342,7 @@
 
 (def frame (atom 0))
 
-(defn -main []
+(defn -main [& _args]
   (init-window W H "babashka.ffi - pinball")
   (set-target-fps 60)
   (rl-disable-backface-culling)
@@ -355,4 +360,6 @@
   (close-window)
   (println "final score:" (:score @scene)))
 
-(when-not (getenv "HEADLESS") (-main))
+(when #?(:clj (= *file* (System/getProperty "babashka.file"))
+         :cljs (not (getenv "HEADLESS")))
+  (-main))

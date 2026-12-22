@@ -1,6 +1,7 @@
 ;; Pac-Man in babashka, drawn with raylib through babashka.ffi.
 ;;
 ;;   bb pacman.clj [seconds]
+;;   bb -m pacman [seconds]
 ;;
 ;; Arrows or WASD steer, ENTER restarts after a game over.
 ;;
@@ -9,9 +10,12 @@
 ;; he gets close. They alternate scatter and chase, and turn blue when
 ;; Pac-Man eats a power pellet.
 
-(require '[babashka.ffi :as ffi :refer [defcfn]])
+(ns pacman
+  (:require
+   [babashka.artifact :as artifact]
+   [babashka.ffi :as ffi :refer [defcfn]]))
 
-(ffi/load-system-library "raylib")
+(ffi/load-library (artifact/file 'org.babashka/ffi-examples-raylib))
 
 (defcfn init-window "InitWindow" [:int :int :string] :void)
 (defcfn close-window "CloseWindow" [] :void)
@@ -417,7 +421,7 @@
 
 (def frame (atom 0))
 
-(defn -main []
+(defn -main [& _args]
   (init-window W H "babashka.ffi - pac-man")
   (set-target-fps 60)
   (rl-disable-backface-culling)
@@ -449,4 +453,5 @@
   (close-window)
   (println "final score:" (:score @state) "level:" (:level @state)))
 
-(when-not (System/getenv "HEADLESS") (-main))
+(when (= *file* (System/getProperty "babashka.file"))
+  (-main))

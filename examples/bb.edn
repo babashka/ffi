@@ -1,0 +1,2 @@
+{:paths ["." "resources"]
+ :deps {org.babashka/artifact {:mvn/version "0.1.1"}}}
