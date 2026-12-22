@@ -51,8 +51,8 @@ Medians in ns on macOS, Apple silicon:
 
 ## Consequences
 
-- This breaks a documented rule: changes to the library value after the first
-  call did not change the binding.
+- A binding with an atom or var no longer keeps the library of its first call.
+  Code that needs that passes the library map.
 - A cleanup function with an atom frees memory of the old library with the
   new library. Bind it with the library map.
 - A changed C signature needs a new `defcfn`.
