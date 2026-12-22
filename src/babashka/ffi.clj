@@ -167,10 +167,9 @@
 (alter-meta! #'->Binding assoc :private true)
 
 (defn- follows?
-  "Returns true if the value of lib can change, as with an atom or a var."
+  "Returns true if a binding follows the value of lib, as with an atom or a var."
   [lib]
-  (and (instance? clojure.lang.IDeref lib)
-       (not (instance? clojure.lang.IPending lib))))
+  (instance? clojure.lang.IRef lib))
 
 (deftype Resolved [lib f])
 
@@ -1201,6 +1200,10 @@
   the default system lookup. The first call resolves the symbol. You can
   create the binding before you load its library.
 
+  With a library map, function or delay, a binding keeps the library of its
+  first call.
+  With an atom or var, a call after the value changes uses the new library.
+
   A :& in argtypes declares a variadic C function. The types before :& are
   the fixed parameters. Types after :& declare the variadic argument types.
   With no types after :&, each call infers them from its values."
@@ -1388,7 +1391,8 @@
 
   The value can be a library map or a function that returns one. It can also
   be a delay, atom or var that holds a library map.
-  A binding keeps the library of its first call.
+  With a library map, function or delay, a binding keeps the library of its
+  first call.
   With an atom or var, a call after the value changes uses the new library.
 
   Without :library, a binding searches all loaded libraries. Then it searches

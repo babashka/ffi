@@ -1223,6 +1223,25 @@
             (is (= [1 1 1 1] (mapv #(%) fs)))
             (reset! lib lib2)
             (is (= [1 1 1 1] (mapv #(%) fs)))))
+        (testing "a volatile as :library keeps the first library"
+          (let [current (volatile! lib1)
+                f (ffi/cfn current "lib_version" [] :int)]
+            (is (= 1 (f)))
+            (vreset! current lib2)
+            (is (= 1 (f)))))
+        (when-not (System/getProperty "babashka.version")
+          (testing "a custom IDeref as :library is read once and keeps the first library"
+            (doseq [[sym argtypes rettype args expected] [["lib_version" [] :int [] 1]
+                                                          ["lib_swap" [p2] p2 [{:x 1 :y 5}] {:x 5 :y 1}]]]
+              (let [reads (atom 0)
+                    current (atom lib1)
+                    custom (reify clojure.lang.IDeref
+                             (deref [_] (swap! reads inc) (into {} @current)))
+                    f (ffi/cfn custom sym argtypes rettype)]
+                (is (= expected (apply f args)))
+                (reset! current lib2)
+                (is (= expected (apply f args)))
+                (is (= 1 @reads))))))
         (testing "a missing symbol or library throws, and the next library works"
           (reset! lib (dissoc lib1 :lookup))
           (is (re-find #":library must be" (error-message version)))

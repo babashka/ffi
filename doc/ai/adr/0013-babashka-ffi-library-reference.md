@@ -22,9 +22,11 @@ Three designs were tried:
 
 ## Decision
 
-A `:library` value that is an `IDeref` and not an `IPending` can change. This
-includes atoms and vars. A `delay` or `promise` gets its value once and keeps
-the old behavior, as do a library map and a function.
+A binding follows a `:library` value that is an `IRef`. This includes atoms,
+vars and the vars of babashka. Every other value keeps the library of the first
+call: a library map, a function, a `delay`, a `promise`, a volatile and a custom
+`IDeref`. A custom `IDeref` can return a new library map on each `deref`, so
+following it could resolve the symbol on every call.
 
 Each call compares the value of the reference with the value of the last
 resolution, by identity. A different value resolves the symbol again. The old
