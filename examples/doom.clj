@@ -1,6 +1,7 @@
 ;; A Doom-like raycaster in babashka, drawn with raylib through babashka.ffi.
 ;;
 ;;   bb examples/doom.clj [columns] [seconds]
+;;   bb -m doom [columns] [seconds]
 ;;
 ;; WASD or the arrow keys move, the mouse or the arrow keys turn, left click
 ;; or the space bar shoots, ESC quits.
@@ -11,11 +12,12 @@
 ;; and Rectangle cross the ABI by value, so the rlgl entry points are used
 ;; instead of LoadTexture/DrawTexturePro.
 
-(ns doom)
+(ns doom
+  (:require
+   [babashka.artifact :as artifact]
+   [babashka.ffi :as ffi :refer [defcfn]]))
 
-(require '[babashka.ffi :as ffi :refer [defcfn]])
-
-(ffi/load-system-library "raylib")
+(ffi/load-library (artifact/file 'org.babashka/ffi-examples-raylib))
 
 (defcfn init-window "InitWindow" [:int :int :string] :void)
 (defcfn close-window "CloseWindow" [] :void)
@@ -205,12 +207,12 @@
     (max 30 (min 255 (long (* 255 (+ 0.12 (* 0.95 f))))))))
 
 ;; the atlas is uploaded after InitWindow, which is where the GL context starts
-(declare atlas-id)
+(def atlas-id (atom nil))
 
 (defn draw-walls! []
   (let [px @pos-x py @pos-y dx @dir-x dy @dir-y plx @plane-x ply @plane-y
         half (/ H 2.0)]
-    (rl-set-texture atlas-id)
+    (rl-set-texture @atlas-id)
     (loop [i 0]
       (when (< i COLS)
         ;; rlgl cannot flush inside an open rlBegin/rlEnd, so batch in chunks
@@ -255,7 +257,7 @@
                      (filter #(> (:ty %) 0.25))
                      (sort-by :ty >))]
     (when (seq visible)
-      (rl-set-texture atlas-id)
+      (rl-set-texture @atlas-id)
       (doseq [{:keys [tx ty]} visible]
         (let [screen-x (* (/ COLS 2.0) (+ 1.0 (/ tx ty)))
               size (/ COLS ty)
@@ -385,64 +387,66 @@
 
 ;; --- main --------------------------------------------------------------------
 
-(init-window W H "babashka.ffi - doom-like")
-(set-target-fps 60)
-(rl-disable-backface-culling)
-(hide-cursor)
-(def atlas-id (rl-load-texture atlas-buf TILE (* TILE TILES) RGBA8 1))
-(set-mouse-position (quot W 2) (quot H 2))
-
 (def frame-count (atom 0))
 (def fps-acc (atom 0.0))
 (def fps-n (atom 0))
 (def fps-shown (atom 0.0))
 
-(loop []
-  (when (and (zero? (window-should-close))
-             (or (nil? deadline) (< (System/currentTimeMillis) deadline)))
-    (let [dt (min 0.05 (get-frame-time))]
-      ;; look
-      (let [mx (get-mouse-x)
-            dxm (- mx (quot W 2))]
-        (when-not (zero? dxm) (rotate! (* dxm 0.0022)))
-        (set-mouse-position (quot W 2) (quot H 2)))
-      (when (pos? (key-down? KEY-LEFT)) (rotate! (* -1.8 dt)))
-      (when (pos? (key-down? KEY-RIGHT)) (rotate! (* 1.8 dt)))
-      ;; move
-      (let [fwd (+ (if (or (pos? (key-down? KEY-W)) (pos? (key-down? KEY-UP))) 1 0)
-                   (if (or (pos? (key-down? KEY-S)) (pos? (key-down? KEY-DOWN))) -1 0))
-            str8 (+ (if (pos? (key-down? KEY-D)) 1 0) (if (pos? (key-down? KEY-A)) -1 0))]
-        (when (or (not= 0 fwd) (not= 0 str8)) (move! fwd str8 dt)))
-      (when (or (pos? (mouse-pressed? 0)) (pos? (key-pressed? KEY-SPACE))) (shoot!))
-      (when (pos? @health) (advance-imps! dt))
-      (swap! flash #(max 0.0 (- % dt)))
+(defn -main [& _args]
+  (init-window W H "babashka.ffi - doom-like")
+  (set-target-fps 60)
+  (rl-disable-backface-culling)
+  (hide-cursor)
+  (reset! atlas-id (rl-load-texture atlas-buf TILE (* TILE TILES) RGBA8 1))
+  (set-mouse-position (quot W 2) (quot H 2))
+  (loop []
+    (when (and (zero? (window-should-close))
+               (or (nil? deadline) (< (System/currentTimeMillis) deadline)))
+      (let [dt (min 0.05 (get-frame-time))]
+        ;; look
+        (let [mx (get-mouse-x)
+              dxm (- mx (quot W 2))]
+          (when-not (zero? dxm) (rotate! (* dxm 0.0022)))
+          (set-mouse-position (quot W 2) (quot H 2)))
+        (when (pos? (key-down? KEY-LEFT)) (rotate! (* -1.8 dt)))
+        (when (pos? (key-down? KEY-RIGHT)) (rotate! (* 1.8 dt)))
+        ;; move
+        (let [fwd (+ (if (or (pos? (key-down? KEY-W)) (pos? (key-down? KEY-UP))) 1 0)
+                     (if (or (pos? (key-down? KEY-S)) (pos? (key-down? KEY-DOWN))) -1 0))
+              str8 (+ (if (pos? (key-down? KEY-D)) 1 0) (if (pos? (key-down? KEY-A)) -1 0))]
+          (when (or (not= 0 fwd) (not= 0 str8)) (move! fwd str8 dt)))
+        (when (or (pos? (mouse-pressed? 0)) (pos? (key-pressed? KEY-SPACE))) (shoot!))
+        (when (pos? @health) (advance-imps! dt))
+        (swap! flash #(max 0.0 (- % dt)))
 
-      (begin-drawing)
-      ;; ceiling and floor
-      (clear-background (rgba 28 26 32 255))
-      (draw-rectangle 0 (quot H 2) W (quot H 2) (rgba 48 42 38 255))
-      (draw-walls!)
-      (draw-imps!)
-      (when (pos? @flash)
-        (draw-rectangle 0 0 W H (rgba 255 220 140 40)))
-      (draw-minimap!)
-      (draw-hud! @fps-shown)
-      (end-drawing)
+        (begin-drawing)
+        ;; ceiling and floor
+        (clear-background (rgba 28 26 32 255))
+        (draw-rectangle 0 (quot H 2) W (quot H 2) (rgba 48 42 38 255))
+        (draw-walls!)
+        (draw-imps!)
+        (when (pos? @flash)
+          (draw-rectangle 0 0 W H (rgba 255 220 140 40)))
+        (draw-minimap!)
+        (draw-hud! @fps-shown)
+        (end-drawing)
 
-      (swap! fps-acc + dt)
-      (swap! fps-n inc)
-      (when (> @fps-acc 0.4)
-        (reset! fps-shown (/ @fps-n @fps-acc))
-        (println (format "fps %.0f | cols %d | health %d | kills %d"
-                         @fps-shown COLS @health @kills))
-        (reset! fps-acc 0.0) (reset! fps-n 0))
-      (swap! frame-count inc)
-      (when (and (= (or (some-> (System/getenv "SHOT") parse-long) 30) @frame-count) (System/getenv "SHOT"))
-        (screenshot "doom.png"))
-      (recur))))
+        (swap! fps-acc + dt)
+        (swap! fps-n inc)
+        (when (> @fps-acc 0.4)
+          (reset! fps-shown (/ @fps-n @fps-acc))
+          (println (format "fps %.0f | cols %d | health %d | kills %d"
+                           @fps-shown COLS @health @kills))
+          (reset! fps-acc 0.0) (reset! fps-n 0))
+        (swap! frame-count inc)
+        (when (and (= (or (some-> (System/getenv "SHOT") parse-long) 30) @frame-count) (System/getenv "SHOT"))
+          (screenshot "doom.png"))
+        (recur))))
+  (close-window)
+  ;; atlas-buf lives in the global arena, which never releases. Nothing to free:
+  ;; passing it to the C allocator's free would corrupt the heap, because the
+  ;; arena allocated it, not malloc.
+  (println "doom done"))
 
-(close-window)
-;; atlas-buf lives in the global arena, which never releases. Nothing to free:
-;; passing it to the C allocator's free would corrupt the heap, because the
-;; arena allocated it, not malloc.
-(println "doom done")
+(when (= *file* (System/getProperty "babashka.file"))
+  (-main))
