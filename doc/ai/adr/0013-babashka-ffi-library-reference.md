@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed 2026-12-22. The implementation is on branch `follow-library-ref` of
-babashka/ffi and is not merged.
+Accepted 2026-12-22. Implemented in
+[#81](https://github.com/babashka/ffi/pull/81).
 
 ## Context
 
