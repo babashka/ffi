@@ -56,8 +56,6 @@
                                                          Place {:no-doc true}
                                                          ->Binding {:no-doc true}
                                                          Binding {:no-doc true}
-                                                         ->Following {:no-doc true}
-                                                         Following {:no-doc true}
                                                          ->Resolved {:no-doc true}
                                                          Resolved {:no-doc true}}})
                         :toc true

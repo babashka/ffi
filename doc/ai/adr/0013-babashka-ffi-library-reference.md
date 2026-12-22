@@ -32,9 +32,10 @@ Each call compares the value of the reference with the value of the last
 resolution, by identity. A different value resolves the symbol again. The old
 library stays loaded, so a call that is running finishes.
 
-On the JVM the comparison is a `guardWithTest` in the `MutableCallSite` of the
-generated class. The other paths use the `Following` type, which keeps the
-binding made for the last value.
+The `Binding` type keeps the binding made for the last value and makes a new
+one when the value changes. A `guardWithTest` in the `MutableCallSite` of the
+generated class was tried for scalar calls on the JVM. It saved 1 to 4 ns per
+call and needed a second mechanism.
 
 ADR 0007 still applies: a call does not resolve unless the value changed.
 
@@ -42,14 +43,14 @@ ADR 0007 still applies: a call does not resolve unless the value changed.
 
 Medians in ns on macOS, Apple silicon:
 
-| call | before | library map | atom |
+| call | main, library map | library map | atom |
 |---|---|---|---|
-| JVM, `add(int, int)` | 3.1 | 3.1 | 3.0 |
-| JVM, 8 bindings in turn | 5.9 | 5.9 | 6.1 |
-| JVM, a struct argument and return | 136 | 139 | 137 |
-| native image, `add(int, int)` | 32.8 | 32.6 | 35.9 |
-| native image, 8 bindings in turn | 33.4 | 33.1 | 36.4 |
-| native image, a struct argument and return | 568 | 559 | 563 |
+| JVM, `add(int, int)` | 2.7 | 2.8 | 4.2 |
+| JVM, 8 bindings in turn | 2.4 | 2.4 | 6.1 |
+| JVM, a struct argument and return | 96 | 95 | 122 |
+| native image, `add(int, int)` | 30.1 | 30.0 | 35.1 |
+| native image, 8 bindings in turn | 29.3 | 29.3 | 35.1 |
+| native image, a struct argument and return | 378 | 383 | 383 |
 
 ## Consequences
 

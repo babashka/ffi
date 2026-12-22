@@ -103,69 +103,6 @@
 (defn- binding-string [sym argtypes rettype]
   (str sym " " (pr-str argtypes) " -> " rettype))
 
-(deftype Binding [^clojure.lang.IFn f m sym argtypes rettype ^long arity]
-  clojure.lang.Fn
-  clojure.lang.IFn
-  (invoke [_]
-    (if (or (== arity -1) (== arity 0)) (.invoke f) (throw (arity-ex sym arity 0))))
-  (invoke [_ a0]
-    (if (or (== arity -1) (== arity 1)) (.invoke f a0) (throw (arity-ex sym arity 1))))
-  (invoke [_ a0 a1]
-    (if (or (== arity -1) (== arity 2)) (.invoke f a0 a1) (throw (arity-ex sym arity 2))))
-  (invoke [_ a0 a1 a2]
-    (if (or (== arity -1) (== arity 3)) (.invoke f a0 a1 a2) (throw (arity-ex sym arity 3))))
-  (invoke [_ a0 a1 a2 a3]
-    (if (or (== arity -1) (== arity 4)) (.invoke f a0 a1 a2 a3) (throw (arity-ex sym arity 4))))
-  (invoke [_ a0 a1 a2 a3 a4]
-    (if (or (== arity -1) (== arity 5)) (.invoke f a0 a1 a2 a3 a4) (throw (arity-ex sym arity 5))))
-  (invoke [_ a0 a1 a2 a3 a4 a5]
-    (if (or (== arity -1) (== arity 6)) (.invoke f a0 a1 a2 a3 a4 a5) (throw (arity-ex sym arity 6))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6]
-    (if (or (== arity -1) (== arity 7)) (.invoke f a0 a1 a2 a3 a4 a5 a6) (throw (arity-ex sym arity 7))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7]
-    (if (or (== arity -1) (== arity 8)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7) (throw (arity-ex sym arity 8))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8]
-    (if (or (== arity -1) (== arity 9)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8) (throw (arity-ex sym arity 9))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9]
-    (if (or (== arity -1) (== arity 10)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9) (throw (arity-ex sym arity 10))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10]
-    (if (or (== arity -1) (== arity 11)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10) (throw (arity-ex sym arity 11))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11]
-    (if (or (== arity -1) (== arity 12)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11) (throw (arity-ex sym arity 12))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12]
-    (if (or (== arity -1) (== arity 13)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12) (throw (arity-ex sym arity 13))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13]
-    (if (or (== arity -1) (== arity 14)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13) (throw (arity-ex sym arity 14))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14]
-    (if (or (== arity -1) (== arity 15)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14) (throw (arity-ex sym arity 15))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15]
-    (if (or (== arity -1) (== arity 16)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15) (throw (arity-ex sym arity 16))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16]
-    (if (or (== arity -1) (== arity 17)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (throw (arity-ex sym arity 17))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17]
-    (if (or (== arity -1) (== arity 18)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17) (throw (arity-ex sym arity 18))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18]
-    (if (or (== arity -1) (== arity 19)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18) (throw (arity-ex sym arity 19))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19]
-    (if (or (== arity -1) (== arity 20)) (.invoke f a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19) (throw (arity-ex sym arity 20))))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 ^objects more]
-    (if (== arity -1)
-      (.applyTo f (concat [a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (seq more)))
-      (throw (arity-ex sym arity (+ 20 (alength more))))))
-  (applyTo [_ args]
-    (if (or (== arity -1) (== arity (count args)))
-      (.applyTo f args)
-      (throw (arity-ex sym arity (count args)))))
-  (call [_] (if (or (== arity -1) (== arity 0)) (.invoke f) (throw (arity-ex sym arity 0))))
-  (run [_] (if (or (== arity -1) (== arity 0)) (.invoke f) (throw (arity-ex sym arity 0))))
-  clojure.lang.IObj
-  (meta [_] m)
-  (withMeta [_ m2] (Binding. f m2 sym argtypes rettype arity))
-  Object
-  (toString [_] (binding-string sym argtypes rettype)))
-
-(alter-meta! #'->Binding assoc :private true)
-
 (defn- follows?
   "Returns true if a binding follows the value of lib, as with an atom or a var."
   [lib]
@@ -184,52 +121,83 @@
         (.reset current (Resolved. lib f))
         f))))
 
-;; Calls the binding made for the current value of ref. Threads that see a new
-;; value at the same time can each make a binding, and the last one is kept.
-(deftype Following [ref make shown m current]
+;; With a ref, a call goes to the binding for the current value of ref instead of
+;; f. Threads that see a new value at the same time can each make a binding, and
+;; the last one is kept.
+(deftype Binding [^clojure.lang.IFn f m sym argtypes rettype ^long arity ref make current]
   clojure.lang.Fn
   clojure.lang.IFn
-  (invoke [_] (.invoke (current-binding ref make current)))
-  (invoke [_ a0] (.invoke (current-binding ref make current) a0))
-  (invoke [_ a0 a1] (.invoke (current-binding ref make current) a0 a1))
-  (invoke [_ a0 a1 a2] (.invoke (current-binding ref make current) a0 a1 a2))
-  (invoke [_ a0 a1 a2 a3] (.invoke (current-binding ref make current) a0 a1 a2 a3))
-  (invoke [_ a0 a1 a2 a3 a4] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4))
-  (invoke [_ a0 a1 a2 a3 a4 a5] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18))
-  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (.invoke (current-binding ref make current) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19))
-  (invoke [this a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 more]
-    (.applyTo this (concat [a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (seq more))))
-  (applyTo [_ args] (.applyTo (current-binding ref make current) args))
-  (call [this] (.invoke this))
-  (run [this] (.invoke this))
+  (invoke [_]
+    (if (or (== arity -1) (== arity 0)) (.invoke (if ref (current-binding ref make current) f)) (throw (arity-ex sym arity 0))))
+  (invoke [_ a0]
+    (if (or (== arity -1) (== arity 1)) (.invoke (if ref (current-binding ref make current) f) a0) (throw (arity-ex sym arity 1))))
+  (invoke [_ a0 a1]
+    (if (or (== arity -1) (== arity 2)) (.invoke (if ref (current-binding ref make current) f) a0 a1) (throw (arity-ex sym arity 2))))
+  (invoke [_ a0 a1 a2]
+    (if (or (== arity -1) (== arity 3)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2) (throw (arity-ex sym arity 3))))
+  (invoke [_ a0 a1 a2 a3]
+    (if (or (== arity -1) (== arity 4)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3) (throw (arity-ex sym arity 4))))
+  (invoke [_ a0 a1 a2 a3 a4]
+    (if (or (== arity -1) (== arity 5)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4) (throw (arity-ex sym arity 5))))
+  (invoke [_ a0 a1 a2 a3 a4 a5]
+    (if (or (== arity -1) (== arity 6)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5) (throw (arity-ex sym arity 6))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6]
+    (if (or (== arity -1) (== arity 7)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6) (throw (arity-ex sym arity 7))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7]
+    (if (or (== arity -1) (== arity 8)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7) (throw (arity-ex sym arity 8))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8]
+    (if (or (== arity -1) (== arity 9)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8) (throw (arity-ex sym arity 9))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9]
+    (if (or (== arity -1) (== arity 10)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9) (throw (arity-ex sym arity 10))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10]
+    (if (or (== arity -1) (== arity 11)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10) (throw (arity-ex sym arity 11))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11]
+    (if (or (== arity -1) (== arity 12)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11) (throw (arity-ex sym arity 12))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12]
+    (if (or (== arity -1) (== arity 13)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12) (throw (arity-ex sym arity 13))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13]
+    (if (or (== arity -1) (== arity 14)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13) (throw (arity-ex sym arity 14))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14]
+    (if (or (== arity -1) (== arity 15)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14) (throw (arity-ex sym arity 15))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15]
+    (if (or (== arity -1) (== arity 16)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15) (throw (arity-ex sym arity 16))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16]
+    (if (or (== arity -1) (== arity 17)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (throw (arity-ex sym arity 17))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17]
+    (if (or (== arity -1) (== arity 18)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17) (throw (arity-ex sym arity 18))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18]
+    (if (or (== arity -1) (== arity 19)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18) (throw (arity-ex sym arity 19))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19]
+    (if (or (== arity -1) (== arity 20)) (.invoke (if ref (current-binding ref make current) f) a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19) (throw (arity-ex sym arity 20))))
+  (invoke [_ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 ^objects more]
+    (if (== arity -1)
+      (.applyTo (if ref (current-binding ref make current) f) (concat [a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19] (seq more)))
+      (throw (arity-ex sym arity (+ 20 (alength more))))))
+  (applyTo [_ args]
+    (if (or (== arity -1) (== arity (count args)))
+      (.applyTo (if ref (current-binding ref make current) f) args)
+      (throw (arity-ex sym arity (count args)))))
+  (call [_] (if (or (== arity -1) (== arity 0)) (.invoke (if ref (current-binding ref make current) f)) (throw (arity-ex sym arity 0))))
+  (run [_] (if (or (== arity -1) (== arity 0)) (.invoke (if ref (current-binding ref make current) f)) (throw (arity-ex sym arity 0))))
   clojure.lang.IObj
   (meta [_] m)
-  (withMeta [_ m2] (Following. ref make shown m2 current))
+  (withMeta [_ m2] (Binding. f m2 sym argtypes rettype arity ref make current))
   Object
-  (toString [_] (str shown)))
+  (toString [_] (binding-string sym argtypes rettype)))
 
 (alter-meta! #'->Resolved assoc :private true)
-(alter-meta! #'->Following assoc :private true)
+(alter-meta! #'->Binding assoc :private true)
 
 (defn- binding-with-meta
   "Wraps binding f in a Binding: meta m, the symbol and signature for
-  errors and printing. A variadic signature leaves the arity check to f."
-  [f m sym argtypes rettype]
-  (->Binding f m sym argtypes rettype
-             (if (some #(= :& %) argtypes) -1 (count argtypes))))
+  errors and printing. A variadic signature leaves the arity check to f.
+  With a ref, calls the binding that make returns for the value of ref instead
+  of f."
+  ([f m sym argtypes rettype] (binding-with-meta f m sym argtypes rettype nil nil))
+  ([f m sym argtypes rettype ref make]
+   (->Binding f m sym argtypes rettype
+              (if (some #(= :& %) argtypes) -1 (count argtypes))
+              ref make (when ref (volatile! nil)))))
 
 (def ^:private long-carrier?
   #{:int :uint :long :ulong :int8 :uint8 :int16 :uint16 :int32 :uint32
@@ -1176,14 +1144,6 @@
                  (struct-ffm-cfn lib sym argtypes rettype))
       :else (fixed-cfn lib sym argtypes rettype))))
 
-(defn- generated-class?
-  "Returns true if jvm-cfn makes the binding of this signature."
-  [argtypes rettype]
-  (and (not native-image?)
-       (not= :& (last argtypes))
-       (not-any? vector? (cons rettype argtypes))
-       (<= (count (remove #{:&} argtypes)) (long max-class-arity))))
-
 (defn cfn
   "Creates a Clojure function that calls the C function sym. sym is a C symbol
   name or a function pointer. argtypes is a vector of argument types. rettype
@@ -1231,12 +1191,10 @@
                        {:argtypes argtypes :rettype rettype}))))
    (check-by-value! argtypes rettype)
    (if (and (string? sym)
-            (follows? lib)
-            ;; the generated class follows lib itself
-            (not (generated-class? argtypes rettype)))
-     (let [make (fn [lib] (bind-cfn lib sym argtypes rettype))
-           shown (make lib)]
-       (Following. lib make shown (meta shown) (volatile! nil)))
+            (follows? lib))
+     (let [make (fn [lib] (bind-cfn lib sym argtypes rettype))]
+       ;; making a binding checks the signature
+       (binding-with-meta nil (meta (make lib)) sym argtypes rettype lib make))
      (bind-cfn lib sym argtypes rettype))))
 
 (defn- fixed-cfn
@@ -1263,7 +1221,6 @@
                    :with-string-args with-string-args
                    :descriptor descriptor
                    :require-symbol require-symbol
-                   :follows? follows?
                    :linker (fn [] @linker*)
                    :arity-ex arity-ex
                    :binding-string binding-string
