@@ -268,6 +268,16 @@
           (let [cb (ffi/callback a compare-ints [:pointer :pointer] :int)]
             (is (= sorted @(future (sort-ints (constantly cb) xs))))))))))
 
+;; native_test.clj tests this in a native image
+(when-not (System/getProperty "babashka.version")
+  (deftest closed-function-pointer-test
+    (testing "a function pointer throws after its arena closes"
+      (let [f (with-open [arena (ffi/confined-arena)]
+                (let [f (ffi/cfn (ffi/reinterpret (ffi/find-symbol "abs") 0 arena) [:int] :int)]
+                  (is (= 3 (f -3)))
+                  f))]
+        (is (thrown? Exception (f -3)))))))
+
 ;; -- struct arguments ---------------------------------------------------------
 ;; Nothing portable in libc takes a struct by value, so this half of the ABI
 ;; needs a fixture. test-resources/struct_lib.c is compiled here when a C
