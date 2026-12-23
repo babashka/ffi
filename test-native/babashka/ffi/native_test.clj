@@ -294,7 +294,7 @@
       (reset! lib nil)
       (check-throws "an empty atom throws" #":library must be" version))
 
-    (println "a function pointer in a closed arena")
+    (println "a function pointer in a confined arena")
     (let [p2 [:struct [[:x :int] [:y :int]]]
           calls (cond-> [["a scalar call" "abs" [:int] :int [-3] 3]]
                   libffi? (conj ["a struct call" "p2_sum" [p2] :int [{:x 1 :y 2}] 3]
@@ -304,6 +304,8 @@
         (let [f (ffi/with-open [arena (ffi/confined-arena)]
                   (let [f (ffi/cfn (ffi/reinterpret (ffi/find-symbol sym) 0 arena) argtypes rettype)]
                     (check (str what " in an open arena") expected (apply f args))
+                    (check-throws (str what " from another thread throws") #"confined to another thread"
+                                  #(deref (future (apply f args))))
                     f))]
           (check-throws (str what " in a closed arena throws") #"closed arena"
                         #(apply f args)))))
@@ -312,4 +314,5 @@
     (check "a dynamically linked image is not static" false
            (boolean @@#'ffi/static-executable?))
 
+    (shutdown-agents)
     (report)))
