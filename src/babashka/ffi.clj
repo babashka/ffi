@@ -817,6 +817,15 @@
     (or (lookup-symbol lib ^String sym)
         (throw (ex-info (str "babashka.ffi: symbol not found: " sym) {:symbol sym})))))
 
+(defn- symbol-address
+  "Returns an IDeref of the native address of sym.
+  Each deref of a function pointer throws if its arena is closed."
+  [lib sym]
+  (if (instance? MemorySegment sym)
+    (reify clojure.lang.IDeref
+      (deref [_] (.address (as-pointer sym))))
+    (delay (.address (require-symbol lib sym)))))
+
 (defn find-symbol
   "Finds sym and returns a pointer to it. Returns nil for an unknown symbol.
 
@@ -939,7 +948,7 @@
   [lib sym fixed rettype]
   (let [nf (count fixed)
         cache (atom {})
-        address (delay (.address (require-symbol lib sym)))]
+        address (symbol-address lib sym)]
     (binding-with-meta
       (fn [& args]
         (when (< (count args) nf)
@@ -1257,7 +1266,13 @@
             (throw (unsupported-ex sym argtypes rettype
                                    "this build has no libffi; see the signature limits in doc/guide.md")))
         raw (if tramp-id
-              (delay (trampoline-invoker tramp-id (.address (require-symbol lib sym))))
+              (if (instance? MemorySegment sym)
+                (let [invoke (trampoline-invoker tramp-id (.address (as-pointer sym)))]
+                  (fn [arr]
+                    ;; throws if the arena of sym is closed
+                    (as-pointer sym)
+                    (invoke arr)))
+                (delay (trampoline-invoker tramp-id (.address (require-symbol lib sym)))))
               (delay
                 (let [handle (carrier-handle
                               (.downcallHandle ^Linker @linker*
@@ -2617,7 +2632,7 @@
         decode (when-not void? (decoder rlay rvalue-off))
         ;; a variadic binding shares one address delay over its tail
         ;; shapes, so a :library function is asked once per binding
-        fnp (or fnp0 (delay (.address (require-symbol lib sym))))
+        fnp (or fnp0 (symbol-address lib sym))
         arity-error (fn [got]
                       (throw (ex-info (str "babashka.ffi: " sym " expects " n
                                            " args, got " got)
