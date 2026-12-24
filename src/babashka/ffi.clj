@@ -1731,6 +1731,13 @@
      :long i64 :ulong i64 :int64 i64 :uint64 i64 :size_t i64 :ssize_t i64 :pointer i64
      :float f32 :double f64}))
 
+(defn- bulk-carrier
+  "Returns the array carrier of t if a raw copy writes the same bytes as an
+  element by element write, or nil if t is another type."
+  [t]
+  (when-not (or (= :bool t) (= :pointer t))
+    (array-carriers t)))
+
 (defn- array-carrier [t]
   (or (array-carriers t)
       (throw (ex-info (cond
@@ -1765,6 +1772,11 @@
      (MemorySegment/copy seg layout (long offset) arr 0 n)
      arr)))
 
+(defn- copy-array
+  "Copies the first n elements of Java array arr into seg at byte offset."
+  [arr ^MemorySegment seg ^ValueLayout layout offset n]
+  (MemorySegment/copy arr 0 seg layout (long offset) (int n)))
+
 (defn write-array
   "Copies Java array arr into memory at pointer p, at byte offset (default
   0), as elements of type t. Returns nil.
@@ -1779,9 +1791,8 @@
        (throw (ex-info (str "babashka.ffi: " t " needs " (.getSimpleName class)
                             ", got " (if (nil? arr) "nil" (.getSimpleName (.getClass ^Object arr))))
                        {:type t :array arr})))
-     (let [n (java.lang.reflect.Array/getLength arr)
-           ^MemorySegment seg (accessible-n p n)]
-       (MemorySegment/copy arr 0 seg layout (long offset) n))
+     (let [n (java.lang.reflect.Array/getLength arr)]
+       (copy-array arr (accessible-n p n) layout offset n))
      nil)))
 
 (defn copy
@@ -2197,8 +2208,10 @@
       (let [el (:elem lay)
             n (long (:count lay))
             sz (long (:size el))
-            ^objects encs (object-array
-                           (map (fn [i] (encoder el (+ offset (* (long i) sz)) (conj path i) init?)) (range n)))
+            encs (delay
+                   (object-array
+                    (map (fn [i] (encoder el (+ offset (* (long i) sz)) (conj path i) init?)) (range n))))
+            {array-class :class array-layout :layout} (bulk-carrier (:type el))
             ;; the element count is part of the layout, so a value of another
             ;; length is an error, as a struct value with another field set is
             length-error
@@ -2213,12 +2226,15 @@
           (when-not (and (or (sequential? v) (some-> v class .isArray))
                          (if init? (<= (count v) n) (= n (count v))))
             (length-error v))
-          (if (or (vector? v) (some-> v class .isArray))
-            (dotimes [i (count v)] ((aget encs i) arena seg (nth v i)))
-            (loop [i 0 s (seq v)]
-              (when s
-                ((aget encs i) arena seg (first s))
-                (recur (inc i) (next s)))))))
+          (if (and array-class (instance? array-class v))
+            (copy-array v seg array-layout offset (count v))
+            (let [^objects encs @encs]
+              (if (or (vector? v) (some-> v class .isArray))
+                (dotimes [i (count v)] ((aget encs i) arena seg (nth v i)))
+                (loop [i 0 s (seq v)]
+                  (when s
+                    ((aget encs i) arena seg (first s))
+                    (recur (inc i) (next s)))))))))
       ;; write :pointer takes a segment or nil itself
       ;; a value the scalar cannot take surfaces as a ClassCastException from
       ;; the coercion, or as the pointer error; both get the place and the

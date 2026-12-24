@@ -228,6 +228,20 @@
                (read-opts (ffi/alloc-from arena opts {:size {:y 5}})))))
       (testing "a short init vector leaves the trailing elements zero"
         (is (= [1 2 0 0] (ffi/read (ffi/alloc-from arena [:array :int 4] [1 2]) [:array :int 4]))))
+      (testing "a typed array of the element type is copied"
+        (is (= [1 -2 3 0] (ffi/read (ffi/alloc-from arena [:array :int 4] (js/Int32Array. #js [1 -2 3])) [:array :int 4])))
+        (is (= [1.5 0] (ffi/read (ffi/alloc-from arena [:array :double 2] (js/Float64Array. #js [1.5])) [:array :double 2])))
+        (is (= [7 0] (ffi/read (ffi/alloc-from arena [:array :long 2] (js/BigInt64Array. #js [(js/BigInt 7)])) [:array :long 2]))))
+      (testing "an Int32Array for :uint writes the same bytes as a vector"
+        (is (= [4294967295 1]
+               (ffi/read (ffi/alloc-from arena [:array :uint 2] (js/Int32Array. #js [-1 1])) [:array :uint 2])
+               (ffi/read (ffi/alloc-from arena [:array :uint 2] [-1 1]) [:array :uint 2]))))
+      (testing "an Int32Array in a struct field is written at the offset of the field"
+        (is (= (assoc zero :v [1 2 3 0])
+               (read-opts (ffi/alloc-from arena opts {:v (js/Int32Array. #js [1 2 3])})))))
+      (testing "a typed array longer than the layout is rejected"
+        (is (thrown-with-msg? js/Error #"array value needs at most 2 elements, got 3"
+                              (ffi/alloc-from arena [:array :int 2] (js/Int32Array. 3)))))
       (testing "an init vector longer than the array is rejected"
         (is (thrown-with-msg? js/Error #"array value needs at most 4 elements, got 5"
                               (ffi/alloc-from arena [:array :int 4] [1 2 3 4 5]))))

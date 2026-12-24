@@ -197,6 +197,30 @@
                  (read-opts (alloc-from arena opts {:size {:y 5}})))))
         (testing "a short init vector leaves the trailing elements zero"
           (is (= [1 2 0 0] (ffi/read (alloc-from arena [:array :int 4] [1 2]) [:array :int 4]))))
+        (testing "a Java array of the element type is copied"
+          (doseq [[t arr] [[:long (long-array [1 -2 3])] [:int (int-array [1 -2 3])]
+                           [:int16 (short-array [1 -2 3])] [:byte (byte-array [1 -2 3])]
+                           [:double (double-array [1 -2 3])] [:float (float-array [1 -2 3])]]]
+            (is (= [1.0 -2.0 3.0 0.0]
+                   (mapv double (ffi/read (alloc-from arena [:array t 4] arr) [:array t 4])))
+                (str t))))
+        (testing "an int[] and a vector write the same bytes for :uint"
+          (is (= [4294967295 1]
+                 (ffi/read (alloc-from arena [:array :uint 2] (int-array [-1 1])) [:array :uint 2])
+                 (ffi/read (alloc-from arena [:array :uint 2] [-1 1]) [:array :uint 2]))))
+        (testing "a long[] for :int is converted per element"
+          (is (= [1 2] (ffi/read (alloc-from arena [:array :int 2] (long-array [1 2])) [:array :int 2]))))
+        (testing "a byte[] for :bool is written as booleans"
+          (is (= [true true] (ffi/read (alloc-from arena [:array :bool 2] (byte-array [2 3])) [:array :bool 2]))))
+        (testing "an int[] in a struct field is written at the offset of the field"
+          (is (= (assoc zero :v [1 2 3 0])
+                 (read-opts (alloc-from arena opts {:v (int-array [1 2 3])})))))
+        (testing "a Java array longer than the layout is rejected"
+          (is (thrown-with-msg? Exception #"array value needs at most 2 elements, got 3"
+                                (alloc-from arena [:array :long 2] (long-array 3)))))
+        (testing "write rejects a Java array shorter than the layout"
+          (is (thrown-with-msg? Exception #"array value needs 2 elements, got 1"
+                                (ffi/write (ffi/alloc arena [:array :long 2]) [:array :long 2] (long-array 1)))))
         (testing "an init vector longer than the array is rejected"
           (is (thrown-with-msg? Exception #"array value needs at most 4 elements, got 5"
                                 (alloc-from arena [:array :int 4] [1 2 3 4 5]))))

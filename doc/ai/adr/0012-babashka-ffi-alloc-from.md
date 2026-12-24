@@ -47,6 +47,11 @@ addition.
 The encoder takes an `init?` flag and the init codec is cached per layout,
 next to the encode and decode codecs.
 
+A Java array of the element type is copied in bulk, as `write-array` does. On
+Node.js this is a typed array. `:bool` and `:pointer` elements are encoded one by
+one, because their values are not raw bytes. The element encoders of an array
+are made on first use, so a bulk copy does not create one per element.
+
 alloc-from takes no alignment. A 4-arity `(alloc-from arena t alignment
 init)` can be added later.
 

@@ -9,6 +9,7 @@ Clojure, babashka and Node.js.
 - A binding with an atom or var as `:library` uses the new library after the value changes, instead of the library of the first call
 - [#74](https://github.com/babashka/ffi/issues/74): a statically linked executable throws an error that names static linking when it cannot load a library
 - `alloc-from` allocates memory and writes an init value to it. Omitted struct fields and array elements stay zero
+- `write` copies a Java array of the element type into an `[:array t n]` layout in bulk
 
 ## 0.1.3 (2026-11-09)
 

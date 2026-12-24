@@ -1016,6 +1016,17 @@ Pass a string for a `:string` field. `alloc-from` copies it into the arena:
 
 An unknown field is an error, as in `write`. `write` takes every field.
 
+To pass a vector or a Java array to C, use `alloc-from` with an array layout:
+
+```clojure
+(def xs (long-array [1 2 3]))
+
+(ffi/alloc-from arena [:array :long (alength xs)] xs)
+```
+
+A Java array of the element type, such as a `long[]` for `:long`, is copied in
+bulk.
+
 ### Out parameters
 
 Allocate memory for a C out parameter. Then pass its address to the C

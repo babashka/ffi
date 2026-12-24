@@ -1134,7 +1134,10 @@
        (let [el (:elem lay)
              n (:count lay)
              sz (:size el)
-             encs (mapv (fn [i] (encoder el (+ offset (* i sz)) (conj path i) init?)) (range n))
+             encs (delay (mapv (fn [i] (encoder el (+ offset (* i sz)) (conj path i) init?)) (range n)))
+             el-type (:type el)
+             ctor (when-not (or (= :bool el-type) (= :pointer el-type))
+                    (array-carriers* el-type))
              countable? (fn [v] (or (sequential? v) (array? v) (js/ArrayBuffer.isView v)))
              length-error
              (fn [v]
@@ -1143,10 +1146,17 @@
                                     (if (countable? v) (count (seq v)) (pr-str v)))
                                {:value v :count n :path path})))]
          (fn [arena base v]
-           (let [xs (when (countable? v) (vec v))]
-             (when-not (and xs (if init? (<= (count xs) n) (= n (count xs))))
+           (let [bulk? (and ctor (instance? ctor v))
+                 xs (cond bulk? v
+                          (countable? v) (vec v))
+                 c (if bulk? (.-length v) (count xs))]
+             (when-not (and xs (if init? (<= c n) (= n c)))
                (length-error v))
-             (dotimes [i (count xs)] ((nth encs i) arena base (nth xs i))))))
+             (if bulk?
+               (when (pos? c)
+                 (.exportArrayBufferView nffi v (+ base (js/BigInt offset)) (.-byteLength v)))
+               (let [encs @encs]
+                 (dotimes [i c] ((nth encs i) arena base (nth xs i))))))))
 
        ;; a scalar: a value it cannot take gets the place and the type
        (let [coerce (or (arg-coercer* t)
