@@ -8,7 +8,8 @@ Clojure, babashka and Node.js.
 - In a native image, a call through a function pointer throws if the arena of the pointer is closed or confined to another thread
 - A binding with an atom or var as `:library` uses the new library after the value changes, instead of the library of the first call
 - [#74](https://github.com/babashka/ffi/issues/74): a statically linked executable throws an error that names static linking when it cannot load a library
-- The `write` function copies a Java array of the element type into an `[:array t n]` layout in bulk
+- The `write` function copies a Java array or typed array of the element type into an `[:array t n]` layout in bulk
+- On the JVM and in babashka, a `write` of such an array into memory that is too small, closed or read-only throws the same exception as `write-array` and writes no elements
 
 ## 0.1.3 (2026-11-09)
 

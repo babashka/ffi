@@ -500,10 +500,10 @@
             (is (= [1.0 -2.0 3.0] (mapv double (ffi/read p [:array t 3]))) (str t)))))
       (testing "an int[] and a vector write the same bytes for :uint"
         (with-open [arena (ffi/confined-arena)]
-          (let [p (ffi/alloc arena [:array :uint 2])]
-            (doseq [v [(int-array [-1 1]) [-1 1]]]
-              (ffi/write p [:array :uint 2] v)
-              (is (= [4294967295 1] (ffi/read p [:array :uint 2])))))))
+          (doseq [v [(int-array [-1 1]) [-1 1]]
+                  :let [p (ffi/alloc arena [:array :uint 2])]]
+            (ffi/write p [:array :uint 2] v)
+            (is (= [4294967295 1] (ffi/read p [:array :uint 2]))))))
       (testing "write converts a long[] for :int and a byte[] for :bool"
         (with-open [arena (ffi/confined-arena)]
           (let [p (ffi/alloc arena 16)]
@@ -523,6 +523,13 @@
             (doseq [n [1 3]]
               (is (thrown-with-msg? Exception (re-pattern (str "array value needs 2 elements, got " n))
                                     (ffi/write p [:array :long 2] (long-array n))))))))
+      (when-not (System/getProperty "babashka.version")
+        (testing "write of an int[] into too small memory throws and leaves the memory unchanged"
+          (with-open [arena (ffi/confined-arena)]
+            (let [p (ffi/alloc arena [:array :int 3])]
+              (is (thrown? IndexOutOfBoundsException
+                           (ffi/write p [:array :int 4] (int-array [1 2 3 4]))))
+              (is (= [0 0 0] (ffi/read p [:array :int 3])))))))
       (testing "a char array in a struct, and the fixed-width string in it"
         (with-open [arena (ffi/confined-arena)]
           (let [p (ffi/alloc arena bone)]
