@@ -273,8 +273,49 @@
         (check-throws "a callback with eight arguments" #"libffi"
                       #(ffi/callback (ffi/global-arena) + (vec (repeat 8 :int)) :int))))
 
+    (println "a library in an atom")
+    (let [[lib1 lib2] (map ffi/load-library (rest args))
+          lib (atom lib1)
+          version (ffi/cfn lib "lib_version" [] :int)
+          length (ffi/cfn lib "lib_strlen" [:string] :int)
+          pinned (ffi/cfn @lib "lib_version" [] :int)
+          p2 [:struct [[:x :int] [:y :int]]]
+          swap (when libffi? (ffi/cfn lib "lib_swap" [p2] p2))
+          sum (when libffi? (ffi/cfn lib "lib_sum" [:int :&] :int))
+          sum-2 (when libffi? (ffi/cfn lib "lib_sum" [:int :& :int :int] :int))
+          struct-and-variadic #(when libffi? [(swap {:x 1 :y 5}) (sum 2 3 4) (sum-2 2 3 4)])]
+      (check "the binding goes through a trampoline"
+             :trampoline (:babashka.ffi/backend (meta version)))
+      (check "the first library" [1 103 1] [(version) (length "abc") (pinned)])
+      (check "a struct and a variadic call in the first library"
+             (when libffi? [{:x 5 :y 1} 107 107]) (struct-and-variadic))
+      (reset! lib lib2)
+      (check "the second library, and a library map keeps the first"
+             [2 203 1] [(version) (length "abc") (pinned)])
+      (check "a struct and a variadic call in the second library"
+             (when libffi? [{:x 5 :y 2} 207 207]) (struct-and-variadic))
+      (reset! lib nil)
+      (check-throws "an empty atom throws" #":library must be" version))
+
+    (println "a function pointer in a confined arena")
+    (let [p2 [:struct [[:x :int] [:y :int]]]
+          calls (cond-> [["a scalar call" "abs" [:int] :int [-3] 3]]
+                  libffi? (conj ["a struct call" "p2_sum" [p2] :int [{:x 1 :y 2}] 3]
+                                ["a variadic call" "var_int_sum" [:int :&] :long [2 3 4] 7]
+                                ["a declared variadic call" "var_int_sum" [:int :& :int :int] :long [2 3 4] 7]))]
+      (doseq [[what sym argtypes rettype args expected] calls]
+        (let [f (ffi/with-open [arena (ffi/confined-arena)]
+                  (let [f (ffi/cfn (ffi/reinterpret (ffi/find-symbol sym) 0 arena) argtypes rettype)]
+                    (check (str what " in an open arena") expected (apply f args))
+                    (check-throws (str what " from another thread throws") #"confined to another thread"
+                                  #(deref (future (apply f args))))
+                    f))]
+          (check-throws (str what " in a closed arena throws") #"closed arena"
+                        #(apply f args)))))
+
     (println "static linking")
     (check "a dynamically linked image is not static" false
            (boolean @@#'ffi/static-executable?))
 
+    (shutdown-agents)
     (report)))

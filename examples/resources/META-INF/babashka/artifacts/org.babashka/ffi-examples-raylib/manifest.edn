@@ -1,0 +1,27 @@
+{:artifacts
+ [{:os :macos
+   :url "https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_macos.tar.gz"
+   :sha256 "6ae5947fbd36aee4c280e3a2b3e1893316c433e292bda6e94e0f2b037498ad70"
+   :file "raylib-6.0_macos/lib/libraylib.dylib"}
+  {:os :linux
+   :arch :x86_64
+   :libc :glibc
+   :url "https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_linux_amd64.tar.gz"
+   :sha256 "b64ba618a19e7da9e9c0e09bb398ecfd477a77d2d7231901bafc8739d27c08d2"
+   :file "raylib-6.0_linux_amd64/lib/libraylib.so"}
+  {:os :linux
+   :arch :aarch64
+   :libc :glibc
+   :url "https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_linux_arm64.tar.gz"
+   :sha256 "d39ca0b36fe865b41b058a5646576e6b98b4875352502b41ed303f2c38a39ec9"
+   :file "raylib-6.0_linux_arm64/lib/libraylib.so"}
+  {:os :windows
+   :arch :x86_64
+   :url "https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_win64_msvc16.zip"
+   :sha256 "c93c7dc74576e00e3ee57fa2bd5fd109fbfc5aca87e12046dd7ec2c2268b3f78"
+   :file "raylib-6.0_win64_msvc16/lib/raylib.dll"}
+  {:os :windows
+   :arch :aarch64
+   :url "https://github.com/raysan5/raylib/releases/download/6.0/raylib-6.0_winarm64_msvc16.zip"
+   :sha256 "ecd21693c5fd760ce1efc52745882e98fa61e0d3ecac36ec2271c60e245849b1"
+   :file "raylib-6.0_winarm64_msvc16/lib/raylib.dll"}]}

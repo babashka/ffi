@@ -463,11 +463,10 @@
   map or a function that returns one. It can also be a delay, atom or var
   that holds a library map."
   [lib]
-  (let [lib (cond (map? lib) lib
-                  (fn? lib) (lib)
-                  ;; a delay, an atom or a var. squint has no Atom symbol to
-                  ;; name, and IDeref covers the three on both hosts
+  (let [lib (cond ;; a compiled ClojureScript var is also fn?, a squint reify also map?
                   (satisfies? IDeref lib) @lib
+                  (map? lib) lib
+                  (fn? lib) (lib)
                   :else lib)
         lookup (when (map? lib) (:lookup lib))]
     (if (instance? (.-DynamicLibrary nffi) lookup)
@@ -475,6 +474,13 @@
       (throw (ex-info (str "babashka.ffi: :library must be a library map, a function that returns one, or a delay, atom or var that holds one, got "
                            (pr-str lib))
                       {:library lib})))))
+
+(defn- follows?
+  "Returns true if a binding follows the value of lib, as with an atom or a var."
+  [lib]
+  (and (some? lib)
+       ;; a compiled ClojureScript var is not IWatchable
+       (or (satisfies? IWatchable lib) (var? lib))))
 
 (defn- lookups [lib]
   (if (nil? lib)
@@ -525,6 +531,10 @@
   the default system lookup. The first call resolves the symbol. You can
   create the binding before you load its library.
 
+  With a library map, function or delay, a binding keeps the library of its
+  first call.
+  With an atom or var, a call after the value changes uses the new library.
+
   node:ffi does not pass a struct by value, make a variadic call or call
   through a function pointer. cfn throws for each when the binding is made."
   ([sym argtypes rettype] (cfn nil sym argtypes rettype))
@@ -564,7 +574,17 @@
          [c0 c1 c2 c3] coercers
          convert (or (ret-converter* rettype) identity)
          resolved (volatile! nil)
-         native (fn [] (or @resolved (vreset! resolved (native-function lib sym argtypes rettype))))
+         resolved-lib (volatile! nil)
+         native (if (follows? lib)
+                  (fn []
+                    (let [current @lib
+                          f @resolved]
+                      (if (and f (identical? current @resolved-lib))
+                        f
+                        (let [f (native-function (fn [] current) sym argtypes rettype)]
+                          (vreset! resolved-lib current)
+                          (vreset! resolved f)))))
+                  (fn [] (or @resolved (vreset! resolved (native-function lib sym argtypes rettype)))))
          arity-error (fn [got]
                        (throw (ex-info (str "babashka.ffi: " sym " expects " n " args, got " got)
                                        {:symbol sym})))
@@ -675,7 +695,10 @@
         [:string :pointer] :int)
 
   The value can be a library map or a function that returns one. It can also
-  be an IDeref object that holds a library map.
+  be a delay, atom or var that holds a library map.
+  With a library map, function or delay, a binding keeps the library of its
+  first call.
+  With an atom or var, a call after the value changes uses the new library.
 
   Without :library, a binding searches all loaded libraries. Then it searches
   the default system lookup. A system library with the same name can supply
@@ -1425,6 +1448,10 @@
   The global arena never releases the pointer. An automatic arena releases
   it once the pointer itself becomes unreachable. The garbage collector
   cannot see the copy that C holds.
+
+  Creating a callback is not free in terms of performance, it takes about 2 us
+  on Node.js. In performance sensitive code, when possible, re-use a callback
+  rather than creating it for every invocation.
 
   CAUTION: Unregister the callback before its arena releases the pointer."
   [^Arena arena f argtypes rettype]

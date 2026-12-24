@@ -5,6 +5,8 @@ Clojure, babashka and Node.js.
 
 ## Unreleased
 
+- In a native image, a call through a function pointer throws if the arena of the pointer is closed or confined to another thread
+- A binding with an atom or var as `:library` uses the new library after the value changes, instead of the library of the first call
 - [#74](https://github.com/babashka/ffi/issues/74): a statically linked executable throws an error that names static linking when it cannot load a library
 - `alloc-from` allocates memory and writes an init value to it. Omitted struct fields and array elements stay zero
 

@@ -5,14 +5,16 @@
 ;; scalars only, so every call fits babashka.ffi.
 ;;
 ;;   bb examples/helitorus.clj [resolution] [seconds]
+;;   bb -m helitorus [resolution] [seconds]
 ;;
 ;; drag to turn, wheel to zoom, LEFT/RIGHT windings, UP/DOWN resolution.
 
-(ns helitorus)
+(ns helitorus
+  (:require
+   [babashka.artifact :as artifact]
+   [babashka.ffi :as ffi :refer [defcfn]]))
 
-(require '[babashka.ffi :as ffi :refer [defcfn]])
-
-(ffi/load-system-library "raylib")
+(ffi/load-library (artifact/file 'org.babashka/ffi-examples-raylib))
 
 (defcfn init-window "InitWindow" [:int :int :string] :void)
 (defcfn close-window "CloseWindow" [] :void)
@@ -75,19 +77,19 @@
 ;; goes through java.lang.reflect.Array in bb and costs ~6.7us per write
 ;; (vs ~37ns typed), which dominated this loop
 ;; the phi grid is fixed, only its phase moves
-(def cos-phi (double-array NV))
-(def sin-phi (double-array NV))
+(def ^double/1 cos-phi (double-array NV))
+(def ^double/1 sin-phi (double-array NV))
 (dotimes [j NV]
   (let [a (/ (* TAU j) NV)]
     (aset-double cos-phi j (Math/cos a))
     (aset-double sin-phi j (Math/sin a))))
 
-(def sx (double-array (* MAX-NU NV)))
-(def sy (double-array (* MAX-NU NV)))
-(def shade (int-array (* MAX-NU NV)))
-(def ring-z (double-array MAX-NU))
+(def ^double/1 sx (double-array (* MAX-NU NV)))
+(def ^double/1 sy (double-array (* MAX-NU NV)))
+(def ^int/1 shade (int-array (* MAX-NU NV)))
+(def ^double/1 ring-z (double-array MAX-NU))
 ;; kept between frames: stays almost sorted, so the insertion sort is cheap
-(def order (int-array MAX-NU))
+(def ^int/1 order (int-array MAX-NU))
 (def order-nu (atom 0))
 
 (defn reset-order! [nu]
@@ -105,9 +107,9 @@
                   (< h' 4) [0.0 x c] (< h' 5) [x 0.0 c] :else [c 0.0 x])]
     [(int (* 255 (+ r m))) (int (* 255 (+ g m))) (int (* 255 (+ b m)))]))
 
-(def palette-r (int-array 64))
-(def palette-g (int-array 64))
-(def palette-b (int-array 64))
+(def ^int/1 palette-r (int-array 64))
+(def ^int/1 palette-g (int-array 64))
+(def ^int/1 palette-b (int-array 64))
 (dotimes [i 64]
   (let [t (/ i 63.0)
         [r g b] (hsl->rgba (+ 337.0 (* 12.0 t)) (/ (- 100.0 (* 22.0 t)) 100.0)
@@ -273,10 +275,6 @@
   (when (pos? (key-down? KEY-UP)) (swap! NU #(min MAX-NU (+ % 4))))
   (when (pos? (key-down? KEY-DOWN)) (swap! NU #(max 60 (- % 4)))))
 
-(init-window W H "babashka.ffi - helitorus")
-(set-target-fps 120)
-(rl-disable-backface-culling)
-
 (def frames (atom 0))
 (def acc (atom 0.0))
 (def c-acc (atom 0.0))
@@ -284,39 +282,45 @@
 (def hud (atom "computing..."))
 (def frames-total (atom 0))
 
-(loop [t 0.0]
-  (when (and (zero? (window-should-close))
-             (or (nil? deadline) (< (System/currentTimeMillis) deadline)))
-    (let [dt (get-frame-time)
-          t (+ t dt)]
-      (handle-keys!)
-      (advance-camera! dt)
-      (let [c0 (System/nanoTime)]
-        (compute! t)
-        (swap! c-acc + (/ (- (System/nanoTime) c0) 1e6)))
-      (begin-drawing)
-      (clear-background (rgba 255 255 255 255))
-      (let [d0 (System/nanoTime)]
-        (draw!)
-        (swap! d-acc + (/ (- (System/nanoTime) d0) 1e6)))
-      (swap! frames inc)
-      (swap! acc + dt)
-      (when (>= @acc 0.4)
-        (let [f @frames]
-          (reset! hud (format "fps %.0f | compute %.1f ms | draw %.1f ms | %dk verts/s | windings %d | res %d"
-                              (/ f @acc) (/ @c-acc f) (/ @d-acc f)
-                              (int (/ (* (/ f @acc) @NU NV) 1000))
-                              @twists @NU))
-          (println @hud))
-        (reset! frames 0) (reset! acc 0.0) (reset! c-acc 0.0) (reset! d-acc 0.0))
-      (draw-text @hud 12 12 20 (rgba 55 65 81 255))
-      (draw-text "drag to turn, wheel to zoom, LEFT/RIGHT windings, UP/DOWN resolution"
-                 12 (- H 28) 16 (rgba 156 163 175 255))
-      (end-drawing)
-      (when (and (= 20 @frames-total) (System/getenv "SHOT"))
-        (screenshot "helitorus.png"))
-      (swap! frames-total inc)
-      (recur t))))
+(defn -main [& _args]
+  (init-window W H "babashka.ffi - helitorus")
+  (set-target-fps 120)
+  (rl-disable-backface-culling)
+  (loop [t 0.0]
+    (when (and (zero? (window-should-close))
+               (or (nil? deadline) (< (System/currentTimeMillis) deadline)))
+      (let [dt (get-frame-time)
+            t (+ t dt)]
+        (handle-keys!)
+        (advance-camera! dt)
+        (let [c0 (System/nanoTime)]
+          (compute! t)
+          (swap! c-acc + (/ (- (System/nanoTime) c0) 1e6)))
+        (begin-drawing)
+        (clear-background (rgba 255 255 255 255))
+        (let [d0 (System/nanoTime)]
+          (draw!)
+          (swap! d-acc + (/ (- (System/nanoTime) d0) 1e6)))
+        (swap! frames inc)
+        (swap! acc + dt)
+        (when (>= @acc 0.4)
+          (let [f @frames]
+            (reset! hud (format "fps %.0f | compute %.1f ms | draw %.1f ms | %dk verts/s | windings %d | res %d"
+                                (/ f @acc) (/ @c-acc f) (/ @d-acc f)
+                                (int (/ (* (/ f @acc) @NU NV) 1000))
+                                @twists @NU))
+            (println @hud))
+          (reset! frames 0) (reset! acc 0.0) (reset! c-acc 0.0) (reset! d-acc 0.0))
+        (draw-text @hud 12 12 20 (rgba 55 65 81 255))
+        (draw-text "drag to turn, wheel to zoom, LEFT/RIGHT windings, UP/DOWN resolution"
+                   12 (- H 28) 16 (rgba 156 163 175 255))
+        (end-drawing)
+        (when (and (= 20 @frames-total) (System/getenv "SHOT"))
+          (screenshot "helitorus.png"))
+        (swap! frames-total inc)
+        (recur t))))
+  (close-window)
+  (println "helitorus done"))
 
-(close-window)
-(println "helitorus done")
+(when (= *file* (System/getProperty "babashka.file"))
+  (-main))

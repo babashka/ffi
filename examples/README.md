@@ -1,6 +1,8 @@
 # Examples
 
-Each of these uses `babashka.ffi` and nothing else, so it runs on either host.
+Each of these uses `babashka.ffi` and runs on either host.
+The raylib examples and `tcc.clj` also use
+[babashka.artifact](https://github.com/babashka/babashka.artifact).
 `javascriptcore.clj` also needs squint. In babashka it adds the dep with
 `add-deps`. On the JVM, put squint on the classpath. `quickjs.clj` uses
 cheshire and babashka.fs, which babashka includes.
@@ -18,6 +20,24 @@ enabled:
 The `.cljc` examples also run on Node.js 26.1 or newer with nbb:
 
     nbb --classpath ../src sqlite.cljc
+
+## Raylib examples
+
+The raylib examples download raylib on first use. To play one without a checkout
+of this repository, run its namespace from a git dep:
+
+    bb -Sdeps '{:deps {io.github.babashka/ffi {:git/sha "..." :deps/root "examples"}}}' -m pacman
+
+The other namespaces are `pinball`, `doom` and `helitorus`.
+
+On the JVM, run them from this directory. Leave out `:mac` on Linux and Windows:
+
+    clojure -M:jvm:mac -m pacman
+
+On Node.js, `pinball.cljc` needs an installed raylib (`brew install raylib`, or
+the raylib package of your distribution).
+
+## All examples
 
 The guide in [doc/guide.md](../doc/guide.md) explains the API these use.
 
@@ -39,8 +59,7 @@ The guide in [doc/guide.md](../doc/guide.md) explains the API these use.
   header of the script).
 - `python.cljc` embeds CPython: it evaluates Python expressions and registers
   a Clojure function as a Python callable. It needs libpython3.
-- `helitorus.clj` draws a helix around a torus with raylib
-  (`brew install raylib`, or the raylib package of your distribution).
+- `helitorus.clj` draws a helix around a torus with raylib.
 - `doom.clj` is a raycaster with textures and sprites, also through raylib.
 - `pacman.clj` is pac-man with the classic ghost personalities, also through
   raylib. An optional argument limits the run to that many seconds.
@@ -58,6 +77,9 @@ The guide in [doc/guide.md](../doc/guide.md) explains the API these use.
   SDL3 package of your distribution). On macOS the JVM run needs
   `-XstartOnFirstThread` as well, because SDL uses thread 0 for the Cocoa
   event loop.
+- `tcc.clj` compiles C functions in memory with TinyCC and calls them. The C
+  code calls Clojure functions back. It downloads libtcc on first use. On Linux
+  it needs the C library development files, such as libc6-dev.
 - `libusb.cljc` lists the USB devices with their IDs and names, like
   `lsusb` (`brew install libusb`, or the libusb package of your
   distribution).

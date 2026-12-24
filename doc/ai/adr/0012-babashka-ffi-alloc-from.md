@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted 2026-11-24. Implemented on branch `alloc-init` of babashka/ffi.
+Proposed 2026-11-24. The implementation is on branch `alloc-init` of
+babashka/ffi and is not merged.
 
 ## Context
 

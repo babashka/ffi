@@ -19,9 +19,11 @@ Without either setting, the JDK warns about native access.
   - [Define a wrapper with `defcfn`](#define-a-wrapper-with-defcfn)
   - [Types](#types)
   - [Pass a struct by value](#pass-a-struct-by-value)
+- [Reload a native library from the REPL](#reload-a-native-library-from-the-repl)
 - [Call a variadic function](#call-a-variadic-function)
 - [Use native memory](#use-native-memory)
   - [Memory allocated by C](#memory-allocated-by-c)
+  - [NULL-terminated arrays](#null-terminated-arrays)
   - [Arenas](#arenas)
   - [Read and write a struct](#read-and-write-a-struct)
   - [Fixed arrays](#fixed-arrays)
@@ -259,8 +261,12 @@ the application can call a version that you did not select.
 At the first call, the binding gets the library and resolves the symbol. The
 binding keeps the function address.
 
-A function or `delay` can refer to a library that loads later. Changes to the
-library value after the first call do not change the binding.
+A function or `delay` can refer to a library that loads later. The binding
+uses the value of the first call.
+
+With an atom or var, the next call after the value changes resolves the symbol
+in the new library. See
+[Reload a native library from the REPL](#reload-a-native-library-from-the-repl).
 
 ### Define a wrapper with `defcfn`
 
@@ -408,6 +414,81 @@ after `:&`, and as the return type.
 A `:string` struct field follows the same [pointer-lifetime rules](#types) as a
 `:string` argument.
 
+## Reload a native library from the REPL
+
+To use a new build of a native library without restarting the process, hold the
+library map in an atom and load each build from a new path. For example, with
+this `c/demo.c`:
+
+```c
+int version(void) { return 1; }
+```
+
+Build the library:
+
+```sh
+mkdir -p target
+cc -shared -fPIC -o target/libdemo.so c/demo.c
+```
+
+Load it into an atom during development and into a `delay` in production. A
+call through an atom takes a few nanoseconds longer:
+
+```clojure
+(require '[babashka.ffi :as ffi :refer [defcfn]]
+         '[babashka.fs :as fs]
+         '[babashka.process :as p])
+
+(def dev? (Boolean/getBoolean "demo.dev"))
+
+(defn load-demo []
+  (ffi/load-library "target/libdemo.so"))
+
+(def lib
+  (if dev?
+    (atom (load-demo))
+    (delay (load-demo))))
+
+(defcfn version {:library lib} "version" [] :int)
+```
+
+Define a function that compiles the file and loads the result:
+
+```clojure
+(defn reload! []
+  (let [out (str (fs/path (fs/create-temp-dir) "libdemo.so"))]
+    (p/shell "cc" "-shared" "-fPIC" "-o" out "c/demo.c")
+    (reset! lib (ffi/load-library out))))
+```
+
+To use the atom, start the REPL with the system property `demo.dev` set to
+`true`. Call the `version` function:
+
+```clojure
+(version)
+;;=> 1
+```
+
+Change `version` in `c/demo.c` to return 2 and reload:
+
+```clojure
+(reload!)
+(version)
+;;=> 2
+```
+
+Loading the same path again returns the library that is already loaded, so
+each build needs a new path.
+
+The old library stays loaded. Its global variables, pointers and callbacks do
+not move to the new library.
+
+Free memory from the old library before you reload. After a reload, a cleanup
+function with an atom calls the new library.
+
+If a C signature changes, evaluate its `defcfn` form again before the next
+call. A call with the old signature can crash the process.
+
 ## Call a variadic function
 
 Put `:&` after the fixed argument types:
@@ -548,6 +629,23 @@ deallocator of its own, bind `free`:
 
 > **_NOTE_** After the deallocator runs, do not use the pointer. This can
 > corrupt memory or stop the process.
+
+### NULL-terminated arrays
+
+A C function can return an array of pointers that ends with NULL, such as a
+`char **` list of names. Reinterpret the pointer to one more slot at each step
+and stop at NULL:
+
+```clojure
+(defn null-terminated-strings [p]
+  (loop [i 0 acc []]
+    (let [s (ffi/read (ffi/reinterpret p (* (inc i) 8)) :pointer (* i 8))]
+      (if (ffi/null? s)
+        acc
+        (recur (inc i) (conj acc (ffi/ptr->string s)))))))
+```
+
+> **_NOTE_** If the array does not end with NULL, the loop reads past it.
 
 ### Arenas
 
@@ -1167,6 +1265,22 @@ per iteration.
 
 ### Callbacks
 
+Creating a callback is not free in terms of performance, it takes about 8 us
+on the JVM, 2 to 4 us in babashka and 2 us on Node.js. In performance
+sensitive code, when possible, re-use a callback rather than creating it for
+every invocation:
+
+```clojure
+(def int-comparator
+  (ffi/callback (ffi/global-arena)
+                (fn [l r]
+                  (compare (ffi/read (ffi/reinterpret l 4) :int)
+                           (ffi/read (ffi/reinterpret r 4) :int)))
+                [:pointer :pointer] :int))
+
+(qsort values 5 4 int-comparator)
+```
+
 In a build with libffi, every callback goes through libffi, and an empty
 callback costs about 30 ns. In a build without libffi, a native image
 registers these callback shapes when it is built, and a callback costs about
@@ -1202,7 +1316,7 @@ The library includes call trampolines and reachability metadata.
    For a git dependency, use the sources in the library checkout under `~/.gitlibs`.
    For a Maven dependency, first extract the sources from the jar:
 
-   ```sh
+```sh
    unzip -o "$(clojure -Spath -A:native | tr ':' '\n' | grep 'ffi-.*\.jar')" \
      'babashka/ffi/impl/*.java' -d src-java
    ```
