@@ -38,16 +38,22 @@
 
 (def arena (ffi/shared-arena))
 
-(defn view [p t] (ffi/reinterpret p (ffi/sizeof t)))
-(defn cursor-row [p] (ffi/read (view p cursor) row))
-(defn set-cursor-row! [p n] (ffi/write (view p cursor) row n) SQLITE-OK)
+(def cursor-size (ffi/sizeof cursor))
+(def pointer-size (ffi/sizeof :pointer))
+(def int64-size (ffi/sizeof :int64))
+
+(defn cursor-row [p]
+  (ffi/read (ffi/reinterpret p cursor-size) row))
+(defn set-cursor-row! [p n]
+  (ffi/write (ffi/reinterpret p cursor-size) row n)
+  SQLITE-OK)
 
 (defn connect [db _aux _argc _argv pp-vtab _err]
-  (ffi/write (view pp-vtab :pointer) :pointer (ffi/alloc arena vtab))
+  (ffi/write (ffi/reinterpret pp-vtab pointer-size) :pointer (ffi/alloc arena vtab))
   (sqlite3-declare-vtab db "create table langs (name text, kind text, born int)"))
 
 (defn open [_vtab pp-cursor]
-  (ffi/write (view pp-cursor :pointer) :pointer (ffi/alloc arena cursor))
+  (ffi/write (ffi/reinterpret pp-cursor pointer-size) :pointer (ffi/alloc arena cursor))
   SQLITE-OK)
 
 (defn column [cur ctx i]
@@ -74,7 +80,9 @@
     :next (callback (fn [cur] (set-cursor-row! cur (inc (cursor-row cur)))) [:pointer])
     :eof (callback (fn [cur] (if (< (cursor-row cur) (count langs)) 0 1)) [:pointer])
     :column (callback column [:pointer :pointer :int])
-    :rowid (callback (fn [cur p] (ffi/write (view p :int64) :int64 (cursor-row cur)) SQLITE-OK)
+    :rowid (callback (fn [cur p]
+                       (ffi/write (ffi/reinterpret p int64-size) :int64 (cursor-row cur))
+                       SQLITE-OK)
                      [:pointer :pointer])}))
 
 (def db
@@ -86,7 +94,8 @@
 (def collect-row
   (ffi/callback arena
                 (fn [_ n values _]
-                  (swap! rows conj (ffi/read (view values [:array :string n]) [:array :string n]))
+                  (let [values (ffi/reinterpret values (* n pointer-size))]
+                    (swap! rows conj (ffi/read values [:array :string n])))
                   0)
                 [:pointer :int :pointer :pointer] :int))
 
