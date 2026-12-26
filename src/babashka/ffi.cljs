@@ -876,10 +876,11 @@
       (if (= 0 n)
         (alloc arena 0 (:align (layout-of (second t))))
         (if (array-layout? t)
-          (let [t (if n (conj t n) t)
+          (let [n (element-count (if n (conj t n) t))
                 et (nth t 1)
-                ^Pointer p (alloc arena (* (element-count t) (element-size et)) (alignof et))]
-            (write-elements arena (.-addr p) t init true)
+                size (element-size et)
+                ^Pointer p (alloc arena (* n size) (if (keyword? et) size (alignof et)))]
+            (write-elements arena (.-addr p) et n size init true)
             p)
           (let [lay (layout-of t)
                 ^Pointer p (alloc arena (:size lay) (:align lay))]
@@ -1259,24 +1260,23 @@
       n
       (:count (layout-of t)))))
 
-(defn- read-elements [p base t]
-  (let [et (nth t 1)
-        size (element-size et)
-        get-fn (when (keyword? et) (scalar-get* et))
+(defn- read-elements [p base et n size]
+  (let [get-fn (when (keyword? et) (scalar-get* et))
         at (fn [i] (+ base (js/BigInt (* i size))))
         dec (cond get-fn (fn [i] (get-fn base (* i size)))
-                  (array-layout? et) (fn [i] (read-elements p (at i) et))
+                  (array-layout? et) (let [m (element-count et)
+                                           e (nth et 1)
+                                           esize (element-size e)]
+                                       (fn [i] (read-elements p (at i) e m esize)))
                   :else (let [f (cached-codec :decode et (layout-of et))]
                           (fn [i] (f p (at i)))))]
-    (mapv dec (range (element-count t)))))
+    (mapv dec (range n))))
 
 (defn- write-elements
-  "Writes value v at address base as array layout t. See encoder for arena and init?."
-  [arena base t v init?]
-  (let [n (element-count t)
-        et (nth t 1)
-        size (element-size et)
-        plain? (and (keyword? et) (not= :string et) (not= :bool et) (not= :pointer et))
+  "Writes value v at address base as n elements of type et. size is the byte
+  size of an element. See encoder for arena and init?."
+  [arena base et n size v init?]
+  (let [plain? (and (keyword? et) (not= :string et) (not= :bool et) (not= :pointer et))
         ctor (when plain? (array-carriers* et))
         bulk? (and ctor (instance? ctor v))
         xs (cond (or bulk? (vector? v)) v
@@ -1284,7 +1284,7 @@
         c (cond bulk? (.-length v) xs (count xs))
         at (fn [i] (+ base (js/BigInt (* i size))))
         ;; the array encoder throws the error that names the element
-        slow (fn [] ((encoder (layout-of t) 0 [] init?) arena base v))]
+        slow (fn [] ((encoder (layout-of [:array et n]) 0 [] init?) arena base v))]
     (cond
       (not (and xs (if init? (<= c n) (= n c))))
       (slow)
@@ -1306,8 +1306,11 @@
               (set-fn base (* i size) (coerce (nth xs i)))))
 
           (array-layout? et)
-          (dotimes [i c]
-            (write-elements arena (at i) et (nth xs i) init?))
+          (let [m (element-count et)
+                e (nth et 1)
+                esize (element-size e)]
+            (dotimes [i c]
+              (write-elements arena (at i) e m esize (nth xs i) init?)))
 
           :else
           (let [enc (cached-codec (if init? :init :encode) et (layout-of et))]
@@ -1341,8 +1344,11 @@
          (do (check-bounds p offset (.-extent t))
              ((.-decode t) p (+ (.-addr p) (js/BigInt offset))))
          (array-layout? t)
-         (do (check-bounds p offset (* (element-count t) (element-size (nth t 1))))
-             (read-elements p (+ (.-addr p) (js/BigInt offset)) t))
+         (let [n (element-count t)
+               et (nth t 1)
+               size (element-size et)]
+           (check-bounds p offset (* n size))
+           (read-elements p (+ (.-addr p) (js/BigInt offset)) et n size))
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))
@@ -1369,8 +1375,11 @@
          (do (check-bounds p offset (.-extent t))
              ((.-encode t) nil (+ (.-addr p) (js/BigInt offset)) v))
          (array-layout? t)
-         (do (check-bounds p offset (* (element-count t) (element-size (nth t 1))))
-             (write-elements nil (+ (.-addr p) (js/BigInt offset)) t v false))
+         (let [n (element-count t)
+               et (nth t 1)
+               size (element-size et)]
+           (check-bounds p offset (* n size))
+           (write-elements nil (+ (.-addr p) (js/BigInt offset)) et n size v false))
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))

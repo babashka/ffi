@@ -190,7 +190,7 @@
                             (out "%d" true))))))
 
 (deftest layout-cache-test
-  (let [caches [@#'ffi/layout-cache @#'ffi/codec-cache]
+  (let [caches [@#'ffi/layout-cache @#'ffi/codec-cache @#'ffi/element-cache]
         sizes (fn [] (mapv (comp count deref) caches))
         point [:struct [[:x :int] [:y :int]]]
         access (fn [arena t v]
