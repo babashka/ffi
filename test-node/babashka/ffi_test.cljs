@@ -379,6 +379,17 @@
 (def spine
   (vec (concat (map #(.charCodeAt % 0) "spine") (repeat 27 0))))
 
+(deftest array-layout-element-error-test
+  (testing "an element error names the index of the element"
+    (ffi/with-open [arena (ffi/confined-arena)]
+      (let [p (ffi/alloc arena 16)]
+        (is (thrown-with-msg? js/Error #"at \[1\], a [:\"]?int\"? field cannot take \"two\""
+                              (ffi/write p [:array :int 2] [1 "two"])))
+        (is (thrown-with-msg? js/Error #"at \[1 [:\"]?x\"?\], a [:\"]?int\"? field cannot take \"two\""
+                              (ffi/write p [:array p2 2] [{:x 1 :y 2} {:x "two" :y 4}])))
+        (is (thrown-with-msg? js/Error #"at \[1 0\], a [:\"]?int\"? field cannot take \"two\""
+                              (ffi/write p [:array [:array :int 2] 2] [[1 2] ["two" 4]])))))))
+
 (deftest array-layout-test
   (testing "an array is its elements back to back"
     (is (= 16 (ffi/sizeof [:array :int 4])))

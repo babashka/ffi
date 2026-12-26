@@ -668,6 +668,15 @@
                                   (ffi/write p [:array :int 4] [1 2 3 4 5])))
             (is (thrown-with-msg? Exception #"needs 4 elements, got 42"
                                   (ffi/write p [:array :int 4] 42))))))
+      (testing "an element error names the index of the element"
+        (with-open [arena (ffi/confined-arena)]
+          (let [p (ffi/alloc arena 16)]
+            (is (thrown-with-msg? Exception #"at \[1\], a :int field cannot take \"two\""
+                                  (ffi/write p [:array :int 2] [1 "two"])))
+            (is (thrown-with-msg? Exception #"at \[1 :x\], a :int field cannot take \"two\""
+                                  (ffi/write p [:array p2 2] [{:x 1 :y 2} {:x "two" :y 4}])))
+            (is (thrown-with-msg? Exception #"at \[1 0\], a :int field cannot take \"two\""
+                                  (ffi/write p [:array [:array :int 2] 2] [[1 2] ["two" 4]]))))))
       (testing "a malformed array layout is an error at resolve time"
         (is (thrown-with-msg? Exception #"positive element count" (ffi/sizeof [:array :int 0])))
         (is (thrown-with-msg? Exception #"is \[:array elem n\]" (ffi/sizeof [:array :int])))

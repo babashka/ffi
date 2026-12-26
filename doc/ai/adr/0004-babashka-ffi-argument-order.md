@@ -271,10 +271,10 @@ allocation. `layout-of` validates the structure, visits each field, and builds
 a new map on every call.
 
 `layout-of` uses a bounded cache, in the style of the tail-shape cache. A layout
-is immutable, so a cached value cannot become stale. The cache keeps the first
-256 layouts. Further layouts resolve without entering the cache. Thus,
-generated layouts cannot evict the working set. Hashing costs less than layout
-resolution:
+is immutable, so a cached value cannot become stale. The cache holds 256
+layouts and restarts empty when it is full. An array layout outside a struct
+bypasses the cache, because each length would take an entry. Hashing costs less
+than layout resolution:
 
 ```
 hash of a hoisted layout             34 ns
