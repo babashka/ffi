@@ -27,8 +27,8 @@ jobs:
           path: |
             ~/.m2/repository
             ~/.gitlibs
-          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
-          restore-keys: deps-${{ runner.os }}-
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
+          restore-keys: deps-${{ github.job }}-${{ runner.os }}-
 
       # the babashka install script needs unzip
       - name: Install unzip
@@ -40,7 +40,8 @@ jobs:
       - name: Install babashka dev build
         run: |
           for i in 1 2 3; do
-            bash <(curl -fsS https://raw.githubusercontent.com/babashka/babashka/master/install) --dev-build --dir bin --dynamic && exit 0
+            curl -fsS -o install-bb https://raw.githubusercontent.com/babashka/babashka/master/install &&
+              bash install-bb --dev-build --dir bin --dynamic && exit 0
             sleep 5
           done
           exit 1
@@ -88,8 +89,8 @@ jobs:
           path: |
             ~/.m2/repository
             ~/.gitlibs
-          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
-          restore-keys: deps-${{ runner.os }}-
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
+          restore-keys: deps-${{ github.job }}-${{ runner.os }}-
 
       - uses: DeLaGuardo/setup-clojure@13.4
         with:
@@ -162,8 +163,8 @@ jobs:
           path: |
             ~/.m2/repository
             ~/.gitlibs
-          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
-          restore-keys: deps-${{ runner.os }}-
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
+          restore-keys: deps-${{ github.job }}-${{ runner.os }}-
 
       - uses: DeLaGuardo/setup-clojure@13.4
         with:
@@ -218,8 +219,8 @@ jobs:
           path: |
             ~/.m2/repository
             ~/.gitlibs
-          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
-          restore-keys: deps-${{ runner.os }}-
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
+          restore-keys: deps-${{ github.job }}-${{ runner.os }}-
 
       - uses: DeLaGuardo/setup-clojure@13.4
         with:
@@ -248,8 +249,8 @@ jobs:
           path: |
             ~/.m2/repository
             ~/.gitlibs
-          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
-          restore-keys: deps-${{ runner.os }}-
+          key: deps-${{ github.job }}-${{ runner.os }}-${{ hashFiles('deps.edn', 'bb.edn') }}
+          restore-keys: deps-${{ github.job }}-${{ runner.os }}-
 
       - uses: DeLaGuardo/setup-clojure@13.4
         with:
