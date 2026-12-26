@@ -95,7 +95,7 @@ layout cache would remove for every caller.
 ## Amendment 2026-12-26: use cases, other FFIs, and later additions
 
 The need came from a CUI demo. `cui_box` has 36 fields and a widget sets one
-or two. `write` rejects the partial map, so the demo carried its own helper
+or two. The `write` function rejects the partial map, so the demo carried its own helper
 that writes each field through a place. Two examples in this repository also
 get shorter. In `examples/python.cljc`, the method table omits `:ml-doc` and
 passes the name as a string. In `examples/libffi.clj`, the element list ends in
@@ -129,21 +129,27 @@ What others do with an incomplete value for new memory:
 | Zig | compile error | compile error without a default | run |
 
 alloc-from follows C, ctypes and LuaJIT, without LuaJIT's repeat of a single
-value. A short value can hide a wrong length. `alloc` with `write` checks for a
+value. A short value can hide a wrong length. An `alloc` and a `write` check for a
 complete value. ctypes makes the same split: its array constructor takes a
 short value and a slice assignment of another length throws.
 
 A Java array with a type keyword, `(alloc-from arena :byte bytes)`, was
 implemented on the branch and reverted. With `:byte` and 42 the call allocates
 one byte, and with `:byte` and a byte array it allocates one byte per element.
-The size must follow from t alone, so an array takes an `[:array t n]` layout.
+An array therefore takes an array layout.
+
+An array layout without a count, `[:array t]`, has the length of the value.
+This replaces the rule above that the size always comes from the layout.
+Python cffi `ffi.new("int[]", [1, 2, 3])`, C `int a[] = {1, 2, 3}`, Common Lisp
+CFFI and FFM also take the length from the value. Only alloc-from accepts this
+layout, and only as t itself. A struct field, an array element, `alloc`, `read`
+and `write` need a count. An empty value returns a non-NULL pointer of size 0,
+as FFM `allocateFrom` does for an empty array.
 
 These calls are errors, so each can be added later:
 
-- An array layout without a count, `[:array :long]`, that takes its length from
-  the value. FFM, Python cffi and Common Lisp CFFI can do this.
 - A map from index to value for a sparse array, as C and Go allow by index.
-- An array layout of zero elements.
+- An array layout with count 0.
 - An alignment argument.
 
 A frame loop needs a confined arena per frame. Each alloc-from takes new

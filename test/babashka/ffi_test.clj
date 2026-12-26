@@ -205,8 +205,32 @@
         (testing "an init map for an array is rejected"
           (is (thrown-with-msg? Exception #"array value needs at most 4 elements"
                                 (alloc-from arena [:array :int 4] {2 1}))))
-        (testing "an array layout without a count is rejected"
-          (is (thrown? Exception (alloc-from arena [:array :int] [1 2]))))
+        (testing "an array layout without a count has the length of the init value"
+          (doseq [init [[1 2 3] (list 1 2 3) (int-array [1 2 3]) (long-array [1 2 3])]
+                  :let [p (alloc-from arena [:array :int] init)]]
+            (is (= 12 (ffi/size p)))
+            (is (= [1 2 3] (ffi/read p [:array :int 3])))))
+        (testing "an array layout without a count takes incomplete structs"
+          (is (= [{:x 0 :y 1} {:x 2 :y 0}]
+                 (ffi/read (alloc-from arena [:array point] [{:y 1} {:x 2}]) [:array point 2]))))
+        (testing "an empty init value for an array layout without a count returns a pointer of size 0"
+          (doseq [init [[] (long-array 0)]
+                  :let [p (alloc-from arena [:array :long] init)]]
+            (is (zero? (ffi/size p)))
+            (is (not (ffi/null? p)))))
+        (testing "an array layout without a count rejects nil, a number and a map"
+          (doseq [init [nil 3 {0 1}]]
+            (is (thrown-with-msg? Exception #"needs a sequential value or an array"
+                                  (alloc-from arena [:array :int] init)))))
+        (testing "an array layout with count 0 is rejected"
+          (is (thrown-with-msg? Exception #"needs a positive element count"
+                                (alloc-from arena [:array :int 0] []))))
+        (testing "a struct field, an array element, alloc and write reject an array layout without a count"
+          (doseq [f [#(alloc-from arena [:struct [[:v [:array :int]]]] {:v [1]})
+                     #(alloc-from arena [:array [:array :int]] [[1]])
+                     #(ffi/alloc arena [:array :int])
+                     #(ffi/write (ffi/alloc arena 16) [:array :int] [1])]]
+            (is (thrown-with-msg? Exception #"an array layout is \[:array elem n\]" (f)))))
         (testing "a Java array of the element type is copied"
           (doseq [[t arr] [[:long (long-array [1 -2 3])] [:int (int-array [1 -2 3])]
                            [:int16 (short-array [1 -2 3])] [:byte (byte-array [1 -2 3])]

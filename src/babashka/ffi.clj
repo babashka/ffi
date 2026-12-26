@@ -1571,6 +1571,15 @@
 
 (declare write string->ptr)
 
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (when-not (or (sequential? init) (some-> init class .isArray))
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))
+    (count init)))
+
 (defn alloc-from
   "Allocates zeroed native memory of type t in arena, writes init to it and
   returns its pointer.
@@ -1578,6 +1587,7 @@
 
   A struct field missing from init stays zero.
   An array element past the end of init stays zero.
+  An array layout without a count, [:array elem], has the length of init.
   A string for a :string field, or for t :string, is copied into arena.
 
   CAUTION: Do not close the arena while C uses its memory.
@@ -1592,10 +1602,13 @@
         (write p :pointer (if (string? init) (string->ptr arena init) init))
         (write p t init))
       p)
-    (let [lay (layout-of t)
-          p (.allocate arena (long (:size lay)) (long (:align lay)))]
-      ((cached-codec :init lay) arena p init)
-      p)))
+    (let [n (init-count t init)]
+      (if (and n (zero? (long n)))
+        (.allocate arena 0 (long (:align (layout-of (second t)))))
+        (let [lay (layout-of (if n (conj t n) t))
+              p (.allocate arena (long (:size lay)) (long (:align lay)))]
+          ((cached-codec :init lay) arena p init)
+          p)))))
 
 ;; -- scalar access sites ------------------------------------------------------
 ;;

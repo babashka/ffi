@@ -1022,13 +1022,24 @@ throws for a missing field and for an array value of another length.
 In a frame loop, open a confined arena for each frame. Each `alloc-from` call
 allocates new memory, and the arena keeps it until it closes.
 
-To pass a vector or a Java array to C, use `alloc-from` with an array layout:
+To pass a vector or a Java array to C, use `alloc-from` with an array layout
+without a count. The memory has the length of the value:
 
 ```clojure
 (def xs (long-array [1 2 3]))
 
-(ffi/alloc-from arena [:array :long (alength xs)] xs)
+(ffi/alloc-from arena [:array :long] xs)
 ```
+
+To allocate more elements than the value has, add a count. The remaining
+elements are zero:
+
+```clojure
+(ffi/read (ffi/alloc-from arena [:array :int 4] [1 2 3]) [:array :int 4])
+;;=> [1 2 3 0]
+```
+
+All other uses of an array layout need a count.
 
 A Java array of the element type, such as a `long[]` for `:long`, is copied in
 bulk.

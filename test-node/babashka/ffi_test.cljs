@@ -236,8 +236,29 @@
       (testing "an init map for an array is rejected"
         (is (thrown-with-msg? js/Error #"array value needs at most 4 elements"
                               (ffi/alloc-from arena [:array :int 4] {2 1}))))
-      (testing "an array layout without a count is rejected"
-        (is (thrown? js/Error (ffi/alloc-from arena [:array :int] [1 2]))))
+      (testing "an array layout without a count has the length of the init value"
+        (doseq [init [[1 2 3] (list 1 2 3) #js [1 2 3] (js/Int32Array. #js [1 2 3])]]
+          (let [p (ffi/alloc-from arena [:array :int] init)]
+            (is (= 12 (ffi/size p)))
+            (is (= [1 2 3] (ffi/read p [:array :int 3]))))))
+      (testing "an empty init value for an array layout without a count returns a pointer of size 0"
+        (doseq [init [[] (js/Int32Array. 0)]]
+          (let [p (ffi/alloc-from arena [:array :int] init)]
+            (is (zero? (ffi/size p)))
+            (is (not (ffi/null? p))))))
+      (testing "an array layout without a count rejects nil, a number and a map"
+        (doseq [init [nil 3 {0 1}]]
+          (is (thrown-with-msg? js/Error #"needs a sequential value or an array"
+                                (ffi/alloc-from arena [:array :int] init)))))
+      (testing "an array layout with count 0 is rejected"
+        (is (thrown-with-msg? js/Error #"needs a positive element count"
+                              (ffi/alloc-from arena [:array :int 0] []))))
+      (testing "a struct field, an array element, alloc and write reject an array layout without a count"
+        (doseq [f [#(ffi/alloc-from arena [:struct [[:v [:array :int]]]] {:v [1]})
+                   #(ffi/alloc-from arena [:array [:array :int]] [[1]])
+                   #(ffi/alloc arena [:array :int])
+                   #(ffi/write (ffi/alloc arena 16) [:array :int] [1])]]
+          (is (thrown-with-msg? js/Error #"an array layout is \[:array elem n\]" (f)))))
       (testing "a typed array of the element type is copied"
         (is (= [1 -2 3 0] (ffi/read (ffi/alloc-from arena [:array :int 4] (js/Int32Array. #js [1 -2 3])) [:array :int 4])))
         (is (= [1.5 0] (ffi/read (ffi/alloc-from arena [:array :double 2] (js/Float64Array. #js [1.5])) [:array :double 2])))

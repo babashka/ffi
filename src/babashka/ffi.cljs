@@ -839,6 +839,17 @@
        (.push (.-bufs arena) buf))
      (Pointer. (+ base (js/BigInt pad)) size arena buf))))
 
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (cond
+      (js/ArrayBuffer.isView init) (.-length init)
+      (or (sequential? init) (array? init)) (count init)
+      :else
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))))
+
 (defn alloc-from
   "Allocates zeroed native memory of type t in arena, writes init to it and
   returns its pointer.
@@ -846,6 +857,7 @@
 
   A struct field missing from init stays zero.
   An array element past the end of init stays zero.
+  An array layout without a count, [:array elem], has the length of init.
   A string for a :string field, or for t :string, is copied into arena.
 
   CAUTION: Do not close the arena while C uses its memory."
@@ -859,10 +871,14 @@
         (write p :pointer (if (string? init) (string->ptr arena init) init))
         (write p t init))
       p)
-    (let [lay (layout-of t)
-          ^Pointer p (alloc arena (:size lay) (:align lay))]
-      ((cached-codec :init t lay) arena (.-addr p) init)
-      p)))
+    (let [n (init-count t init)]
+      (if (= 0 n)
+        (alloc arena 0 (:align (layout-of (second t))))
+        (let [t (if n (conj t n) t)
+              lay (layout-of t)
+              ^Pointer p (alloc arena (:size lay) (:align lay))]
+          ((cached-codec :init t lay) arena (.-addr p) init)
+          p)))))
 
 (defn string->ptr
   "Copies s into arena as a NUL-terminated UTF-8 string and returns its
