@@ -797,10 +797,12 @@
 (defn- arena? [x]
   (instance? Arena x))
 
+(declare cached-codec layout-of write string->ptr)
+
 (defn- size-and-alignment [n]
   (cond (integer? n) [n 16]
         (keyword? n) (let [size (sizeof n)] [size (max 1 (min 8 size))])
-        (layout-vector? n) [(sizeof n) (alignof n)]
+        (layout-vector? n) (let [lay (layout-of n)] [(:size lay) (:align lay)])
         :else (throw (ex-info (str "babashka.ffi: alloc takes an integer byte count, a type keyword or a layout, got " (pr-str n))
                               {:n n}))))
 
@@ -814,7 +816,8 @@
   There is no unscoped form. If C allocates the memory, bind its allocator with
   cfn. Release the result with the matching C deallocator.
 
-  CAUTION: Do not close the arena while C uses its memory."
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
   ([arena n]
    (let [[size align] (size-and-alignment n)]
      (alloc arena size align)))
@@ -836,6 +839,47 @@
      (when-not (= "auto" (.-kind arena))
        (.push (.-bufs arena) buf))
      (Pointer. (+ base (js/BigInt pad)) size arena buf))))
+
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (cond
+      (js/ArrayBuffer.isView init) (.-length init)
+      (or (sequential? init) (array? init)) (count init)
+      :else
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))))
+
+(defn alloc-from
+  "Allocates native memory of type t in arena, initializes it with init and
+  returns its pointer.
+  t is a type keyword or a layout.
+
+  Omitted struct fields and trailing array elements are zero.
+  An array layout without a count, [:array elem], has the length of init.
+  A string for type :string is copied into arena.
+
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
+  [arena t init]
+  (when-not (or (keyword? t) (layout-vector? t))
+    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
+                    {:type t})))
+  (if (keyword? t)
+    (let [p (alloc arena t)]
+      (if (= :string t)
+        (write p :pointer (if (string? init) (string->ptr arena init) init))
+        (write p t init))
+      p)
+    (let [n (init-count t init)]
+      (if (= 0 n)
+        (alloc arena 0 (:align (layout-of (second t))))
+        (let [t (if n (conj t n) t)
+              lay (layout-of t)
+              ^Pointer p (alloc arena (:size lay) (:align lay))]
+          ((cached-codec :init t lay) arena (.-addr p) init)
+          p)))))
 
 (defn string->ptr
   "Copies s into arena as a NUL-terminated UTF-8 string and returns its
@@ -913,8 +957,6 @@
 
 (def ^:private layout-cache (atom {}))
 (def ^:private cache-limit 256)
-
-(declare layout-of)
 
 (defn- layout-of* [t]
   (cond
@@ -1032,18 +1074,20 @@
   (if (seq path) (str "at " (pr-str path) ", ") ""))
 
 (defn- encoder
-  ([lay offset] (encoder lay offset []))
-  ([lay offset path]
+  ([lay offset] (encoder lay offset [] false))
+  ([lay offset path] (encoder lay offset path false))
+  ([lay offset path init?]
    (let [t (:type lay)]
      (case t
        :struct
        (let [fields (:fields lay)
              c (count fields)
              names (mapv :name fields)
-             encs (mapv (fn [f] (encoder f (+ offset (:offset f)) (conj path (:name f)))) fields)
+             encs (mapv (fn [f] (encoder f (+ offset (:offset f)) (conj path (:name f)) init?)) fields)
+             by-name (zipmap names encs)
              field-error
              (fn [v]
-               (let [missing (when (map? v) (remove #(contains? v %) names))
+               (let [missing (when (and (map? v) (not init?)) (remove #(contains? v %) names))
                      unknown (when (map? v) (remove (set names) (keys v)))]
                  (throw (ex-info (str "babashka.ffi: " (at-path path) "struct value "
                                       (cond (not (map? v)) (str "needs a map of " (pr-str names))
@@ -1052,30 +1096,42 @@
                                             :else (str "needs a map of " (pr-str names)))
                                       ", got " (pr-str v))
                                  {:value v :fields names :path path}))))]
-         (fn [base v]
-           (when-not (and (map? v) (= (count v) c))
-             (field-error v))
-           (dotimes [i c]
-             (let [x (get v (nth names i) ::missing)]
-               (when (= ::missing x)
-                 (field-error v))
-               ((nth encs i) base x)))))
+         (if init?
+           (fn [arena base v]
+             (when-not (map? v)
+               (field-error v))
+             (doseq [[k x] v]
+               (if-let [enc (get by-name k)]
+                 (enc arena base x)
+                 (field-error v))))
+           (fn [arena base v]
+             (when-not (and (map? v) (= (count v) c))
+               (field-error v))
+             (dotimes [i c]
+               (let [x (get v (nth names i) ::missing)]
+                 (when (= ::missing x)
+                   (field-error v))
+                 ((nth encs i) arena base x))))))
 
        :string
-       (fn [base v]
-         (when (string? v)
-           ;; write takes no arena, so it cannot own the C string
-           (throw (ex-info (str "babashka.ffi: " (at-path path) "a :string field holds a pointer to bytes"
-                                " that outlive this write, so their lifetime is yours"
-                                " to choose: (string->ptr arena " (pr-str v) ")")
-                           {:value v :path path})))
-         (.setUint64 nffi base offset (pointer-address v)))
+       (fn [arena base v]
+         (.setUint64 nffi base offset
+                     (pointer-address
+                      (if (string? v)
+                        (do (when-not arena
+                              ;; write takes no arena, so it cannot own the C string
+                              (throw (ex-info (str "babashka.ffi: " (at-path path) "a :string field holds a pointer to bytes"
+                                                   " that outlive this write, so their lifetime is yours"
+                                                   " to choose: (string->ptr arena " (pr-str v) ")")
+                                              {:value v :path path})))
+                            (string->ptr arena v))
+                        v))))
 
        :union
        ;; a union value is a tagged pair, [member value]. See ADR 0005.
        (let [fields (:fields lay)
              names (mapv :name fields)
-             encs (into {} (map (fn [f] [(:name f) (encoder f offset (conj path (:name f)))]) fields))
+             encs (into {} (map (fn [f] [(:name f) (encoder f offset (conj path (:name f)) init?)]) fields))
              member-error
              (fn [v]
                (throw (ex-info (str "babashka.ffi: " (at-path path) "union value "
@@ -1084,43 +1140,46 @@
                                       (str "names unknown member " (pr-str (nth v 0)) "; give one of " (pr-str names)))
                                     ", got " (pr-str v))
                                {:value v :members names :path path})))]
-         (fn [base v]
+         (fn [arena base v]
            (when-not (and (vector? v) (= 2 (count v)))
              (member-error v))
            (let [enc (get encs (nth v 0))]
              (when-not enc (member-error v))
-             (enc base (nth v 1)))))
+             (enc arena base (nth v 1)))))
 
        :array
        (let [el (:elem lay)
              n (:count lay)
              sz (:size el)
-             encs (delay (mapv (fn [i] (encoder el (+ offset (* i sz)) (conj path i))) (range n)))
+             encs (delay (mapv (fn [i] (encoder el (+ offset (* i sz)) (conj path i) init?)) (range n)))
              el-type (:type el)
              ctor (when-not (or (= :bool el-type) (= :pointer el-type))
                     (array-carriers* el-type))
              countable? (fn [v] (or (sequential? v) (array? v) (js/ArrayBuffer.isView v)))
              length-error
              (fn [v]
-               (throw (ex-info (str "babashka.ffi: " (at-path path) "array value needs " n " elements, got "
+               (throw (ex-info (str "babashka.ffi: " (at-path path) "array value needs "
+                                    (when init? "at most ") n " elements, got "
                                     (if (countable? v) (count (seq v)) (pr-str v)))
                                {:value v :count n :path path})))]
-         (fn [base v]
-           (if (and ctor (instance? ctor v))
-             (do (when-not (= n (.-length v))
-                   (length-error v))
+         (fn [arena base v]
+           (let [bulk? (and ctor (instance? ctor v))
+                 xs (cond bulk? v
+                          (countable? v) (vec v))
+                 c (if bulk? (.-length v) (count xs))]
+             (when-not (and xs (if init? (<= c n) (= n c)))
+               (length-error v))
+             (if bulk?
+               (when (pos? c)
                  (.exportArrayBufferView nffi v (+ base (js/BigInt offset)) (.-byteLength v)))
-             (let [xs (when (countable? v) (vec v))
-                   encs @encs]
-               (when-not (= n (count xs))
-                 (length-error v))
-               (dotimes [i n] ((nth encs i) base (nth xs i)))))))
+               (let [encs @encs]
+                 (dotimes [i c] ((nth encs i) arena base (nth xs i))))))))
 
        ;; a scalar: a value it cannot take gets the place and the type
        (let [coerce (or (arg-coercer* t)
                         (throw (ex-info (str "babashka.ffi: cannot write type " t) {:type t})))
              set-fn (scalar-set* t)]
-         (fn [base v]
+         (fn [_ base v]
            (let [x (try (when (and (not= :bool t) (not= :pointer t)
                                    (not (or (number? v) (bigint? v) (nil? v) (instance? Pointer v))))
                           (throw (ex-info "not a number" {})))
@@ -1168,7 +1227,8 @@
     (or (get @codec-cache k)
         (let [v (case kind
                   :decode (decoder lay 0)
-                  :encode (encoder lay 0))]
+                  :encode (encoder lay 0)
+                  :init (encoder lay 0 [] true))]
           (swap! codec-cache
                  (fn [m] (if (<= cache-limit (count m)) m (assoc m k v))))
           v))))
@@ -1220,11 +1280,11 @@
        (cond
          (instance? Place t)
          (do (check-bounds p offset (.-extent t))
-             ((.-encode t) (+ (.-addr p) (js/BigInt offset)) v))
+             ((.-encode t) nil (+ (.-addr p) (js/BigInt offset)) v))
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))
-           ((cached-codec :encode t lay) (+ (.-addr p) (js/BigInt offset)) v))
+           ((cached-codec :encode t lay) nil (+ (.-addr p) (js/BigInt offset)) v))
          :else
          (throw (ex-info (str "babashka.ffi: cannot write type " t) {:type t}))))
      nil)))

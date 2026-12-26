@@ -174,6 +174,114 @@
                Exception #"misses field :y"
                (ffi/write (ffi/alloc arena point) point {:x 1}))))))))
 
+(def alloc-from?
+  (delay (boolean (resolve 'babashka.ffi/alloc-from))))
+
+(deftest alloc-from-test
+  (if-not @alloc-from?
+    (println "alloc-from skipped: this babashka predates alloc-from")
+    (let [alloc-from (resolve 'babashka.ffi/alloc-from)
+          opts [:struct [[:id :int]
+                         [:size point]
+                         [:pad :float]
+                         [:v [:array :int 4]]
+                         [:u [:union [[:i :int] [:d :double]]]]
+                         [:name :string]]]
+          zero {:id 0 :size {:x 0 :y 0} :pad 0.0 :v [0 0 0 0] :name nil}
+          read-opts #(dissoc (ffi/read % opts) :u)]
+      (with-open [arena (ffi/confined-arena)]
+        (testing "an init map writes its fields and leaves the others zero"
+          (is (= (assoc zero :pad 32.0) (read-opts (alloc-from arena opts {:pad 32.0})))))
+        (testing "a nested init map leaves its missing fields zero"
+          (is (= (assoc zero :size {:x 0 :y 5})
+                 (read-opts (alloc-from arena opts {:size {:y 5}})))))
+        (testing "a short init vector leaves the trailing elements zero"
+          (is (= [1 2 0 0] (ffi/read (alloc-from arena [:array :int 4] [1 2]) [:array :int 4]))))
+        (testing "a one-element init vector is written once"
+          (is (= [1 0 0 0] (ffi/read (alloc-from arena [:array :int 4] [1]) [:array :int 4]))))
+        (testing "an init map in an array of structs leaves its missing fields zero"
+          (is (= [{:x 0 :y 1} {:x 0 :y 0}]
+                 (ffi/read (alloc-from arena [:array point 2] [{:y 1}]) [:array point 2]))))
+        (testing "an init map for an array is rejected"
+          (is (thrown-with-msg? Exception #"array value needs at most 4 elements"
+                                (alloc-from arena [:array :int 4] {2 1}))))
+        (testing "an array layout without a count has the length of the init value"
+          (doseq [init [[1 2 3] (list 1 2 3) (int-array [1 2 3]) (long-array [1 2 3])]
+                  :let [p (alloc-from arena [:array :int] init)]]
+            (is (= 12 (ffi/size p)))
+            (is (= [1 2 3] (ffi/read p [:array :int 3])))))
+        (testing "an array layout without a count takes incomplete structs"
+          (is (= [{:x 0 :y 1} {:x 2 :y 0}]
+                 (ffi/read (alloc-from arena [:array point] [{:y 1} {:x 2}]) [:array point 2]))))
+        (testing "an empty init value for an array layout without a count returns a pointer of size 0"
+          (doseq [init [[] (long-array 0)]
+                  :let [p (alloc-from arena [:array :long] init)]]
+            (is (zero? (ffi/size p)))
+            (is (not (ffi/null? p)))))
+        (testing "an array layout without a count rejects nil, a number and a map"
+          (doseq [init [nil 3 {0 1}]]
+            (is (thrown-with-msg? Exception #"needs a sequential value or an array"
+                                  (alloc-from arena [:array :int] init)))))
+        (testing "an array layout with count 0 is rejected"
+          (is (thrown-with-msg? Exception #"needs a positive element count"
+                                (alloc-from arena [:array :int 0] []))))
+        (testing "a struct field, an array element, alloc and write reject an array layout without a count"
+          (doseq [f [#(alloc-from arena [:struct [[:v [:array :int]]]] {:v [1]})
+                     #(alloc-from arena [:array [:array :int]] [[1]])
+                     #(ffi/alloc arena [:array :int])
+                     #(ffi/write (ffi/alloc arena 16) [:array :int] [1])]]
+            (is (thrown-with-msg? Exception #"an array layout is \[:array elem n\]" (f)))))
+        (testing "a Java array of the element type is copied"
+          (doseq [[t arr] [[:long (long-array [1 -2 3])] [:int (int-array [1 -2 3])]
+                           [:int16 (short-array [1 -2 3])] [:byte (byte-array [1 -2 3])]
+                           [:double (double-array [1 -2 3])] [:float (float-array [1 -2 3])]]]
+            (is (= [1.0 -2.0 3.0 0.0]
+                   (mapv double (ffi/read (alloc-from arena [:array t 4] arr) [:array t 4])))
+                (str t))))
+        (testing "an int[] and a vector write the same bytes for :uint"
+          (is (= [4294967295 1]
+                 (ffi/read (alloc-from arena [:array :uint 2] (int-array [-1 1])) [:array :uint 2])
+                 (ffi/read (alloc-from arena [:array :uint 2] [-1 1]) [:array :uint 2]))))
+        (testing "a long[] for :int is converted per element"
+          (is (= [1 2] (ffi/read (alloc-from arena [:array :int 2] (long-array [1 2])) [:array :int 2]))))
+        (testing "a byte[] for :bool is written as booleans"
+          (is (= [true true] (ffi/read (alloc-from arena [:array :bool 2] (byte-array [2 3])) [:array :bool 2]))))
+        (testing "an int[] in a struct field is written at the offset of the field"
+          (is (= (assoc zero :v [1 2 3 0])
+                 (read-opts (alloc-from arena opts {:v (int-array [1 2 3])})))))
+        (testing "a Java array longer than the layout is rejected"
+          (is (thrown-with-msg? Exception #"array value needs at most 2 elements, got 3"
+                                (alloc-from arena [:array :long 2] (long-array 3)))))
+        (testing "write rejects a Java array shorter than the layout"
+          (is (thrown-with-msg? Exception #"array value needs 2 elements, got 1"
+                                (ffi/write (ffi/alloc arena [:array :long 2]) [:array :long 2] (long-array 1)))))
+        (testing "an init vector longer than the array is rejected"
+          (is (thrown-with-msg? Exception #"array value needs at most 4 elements, got 5"
+                                (alloc-from arena [:array :int 4] [1 2 3 4 5]))))
+        (testing "an init map with an unknown field is rejected"
+          (is (thrown-with-msg? Exception #"unknown field :nope"
+                                (alloc-from arena opts {:nope 1}))))
+        (testing "a union init pair writes the named member"
+          (is (= 2.5 (ffi/read (alloc-from arena opts {:u [:d 2.5]}) (ffi/place opts [:u :d])))))
+        (testing "a string for a :string field is copied into the arena"
+          (is (= "box" (:name (read-opts (alloc-from arena opts {:name "box"}))))))
+        (testing "a type keyword :int takes a scalar init value"
+          (is (= 42 (ffi/read (alloc-from arena :int 42) :int))))
+        (testing "a type keyword :pointer takes a pointer"
+          (let [p (ffi/alloc arena :int)]
+            (is (= (ffi/address p)
+                   (ffi/address (ffi/read (alloc-from arena :pointer p) :pointer))))))
+        (testing "a type keyword :string copies the string into the arena"
+          (is (= "hi" (ffi/ptr->string (ffi/read (alloc-from arena :string "hi") :pointer)))))
+        (testing "an integer byte count is rejected"
+          (is (thrown-with-msg? Exception #"alloc-from takes a type keyword or a layout, got 16"
+                                (alloc-from arena 16 1))))
+        (testing "alloc rejects an init map in place of the alignment"
+          (is (thrown-with-msg? Exception #"alloc takes an integer alignment, got"
+                                #_{:clj-kondo/ignore [:type-mismatch]} (ffi/alloc arena opts {:pad 32.0}))))
+        (testing "alloc takes an integer alignment for an array layout"
+          (is (zero? (mod (ffi/address (ffi/alloc arena [:array :int 4] 8)) 8))))))))
+
 (defn- sizeless
   "A pointer with no size, the way a C function returns one. Built from an
   arena string rather than a C call: reaching the C runtime by name is not

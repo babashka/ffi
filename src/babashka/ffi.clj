@@ -1476,7 +1476,8 @@
     (or (get @codec-cache k)
         (let [v (case kind
                   :decode (decoder lay 0)
-                  :encode (encoder lay 0))]
+                  :encode (encoder lay 0)
+                  :init (encoder lay 0 [] true))]
           (swap! codec-cache
                  (fn [m] (if (<= codec-cache-limit (count m)) m (assoc m k v))))
           v))))
@@ -1539,7 +1540,7 @@
   [n]
   (cond (integer? n) [(long n) 16]
         (keyword? n) (let [size (long (sizeof n))] [size (max 1 (min 8 size))])
-        (layout-vector? n) [(sizeof n) (alignof n)]
+        (layout-vector? n) (let [lay (layout-of n)] [(:size lay) (:align lay)])
         :else (throw (ex-info (str "babashka.ffi: alloc takes an integer byte count, a type keyword or a layout, got " (pr-str n))
                               {:n n}))))
 
@@ -1556,8 +1557,8 @@
   For memory allocated by C, bind the allocator with cfn and release the
   result with the matching C deallocator.
 
-  CAUTION: Do not close the arena while C uses its memory.
-  C can access released memory."
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
   ([^Arena arena n]
    (let [[size align] (size-and-alignment n)]
      (alloc arena size align)))
@@ -1567,6 +1568,46 @@
                      {:alignment alignment})))
    ;; Arena.allocate(byteSize) guarantees only alignment 1.
    (.allocate arena (long (first (size-and-alignment n))) (long alignment))))
+
+(declare write string->ptr)
+
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (when-not (or (sequential? init) (some-> init class .isArray))
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))
+    (count init)))
+
+(defn alloc-from
+  "Allocates native memory of type t in arena, initializes it with init and
+  returns its pointer.
+  t is a type keyword or a layout.
+
+  Omitted struct fields and trailing array elements are zero.
+  An array layout without a count, [:array elem], has the length of init.
+  A string for type :string is copied into arena.
+
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
+  [^Arena arena t init]
+  (when-not (or (keyword? t) (layout-vector? t))
+    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
+                    {:type t})))
+  (if (keyword? t)
+    (let [p (alloc arena t)]
+      (if (= :string t)
+        (write p :pointer (if (string? init) (string->ptr arena init) init))
+        (write p t init))
+      p)
+    (let [n (init-count t init)]
+      (if (and n (zero? (long n)))
+        (.allocate arena 0 (long (:align (layout-of (second t)))))
+        (let [lay (layout-of (if n (conj t n) t))
+              p (.allocate arena (long (:size lay)) (long (:align lay)))]
+          ((cached-codec :init lay) arena p init)
+          p)))))
 
 ;; -- scalar access sites ------------------------------------------------------
 ;;
@@ -2097,9 +2138,12 @@
   "Returns a function that writes a value to a segment. The function writes
   the value at offset, with layout lay. A struct value must contain each
   field and no other field. The arena contains temporary :string fields.
-  path names the value's place in an enclosing layout, for error messages."
-  ([lay offset] (encoder lay offset []))
-  ([lay ^long offset path]
+  path names the value's place in an enclosing layout, for error messages.
+  With init?, a struct value may omit fields and an array value may omit
+  trailing elements. The encoder leaves their bytes as they are."
+  ([lay offset] (encoder lay offset [] false))
+  ([lay offset path] (encoder lay offset path false))
+  ([lay ^long offset path init?]
   (let [t (:type lay)]
     (case t
       :struct
@@ -2107,11 +2151,12 @@
             c (count fields)
             names (mapv :name fields)
             ^objects encs (object-array
-                           (map (fn [f] (encoder f (+ offset (long (:offset f))) (conj path (:name f))))
+                           (map (fn [f] (encoder f (+ offset (long (:offset f))) (conj path (:name f)) init?))
                                 fields))
+            by-name (zipmap names encs)
             field-error
             (fn [v]
-              (let [missing (when (map? v) (remove #(contains? v %) names))
+              (let [missing (when (and (map? v) (not init?)) (remove #(contains? v %) names))
                     unknown (when (map? v) (remove (set names) (keys v)))]
                 (throw (ex-info (str "babashka.ffi: " (at-path path) "struct value "
                                      (cond (not (map? v)) (str "needs a map of " (pr-str names))
@@ -2120,14 +2165,23 @@
                                            :else (str "needs a map of " (pr-str names)))
                                      ", got " (pr-str v))
                                 {:value v :fields names :path path}))))]
-        (fn [arena seg v]
-          (when-not (and (map? v) (= (count v) c))
-            (field-error v))
-          (dotimes [i c]
-            (let [x (get v (nth names i) ::missing)]
-              (when (identical? ::missing x)
-                (field-error v))
-              ((aget encs i) arena seg x)))))
+        (if init?
+          (fn [arena seg v]
+            (when-not (map? v)
+              (field-error v))
+            (reduce-kv (fn [_ k x]
+                         (if-let [enc (get by-name k)]
+                           (enc arena seg x)
+                           (field-error v)))
+                       nil v))
+          (fn [arena seg v]
+            (when-not (and (map? v) (= (count v) c))
+              (field-error v))
+            (dotimes [i c]
+              (let [x (get v (nth names i) ::missing)]
+                (when (identical? ::missing x)
+                  (field-error v))
+                ((aget encs i) arena seg x))))))
       :string (fn [arena seg v]
                 (write seg :pointer
                        (if (string? v)
@@ -2146,7 +2200,7 @@
       ;; shape, and it is the form spec's s/or conforms to. See ADR 0005.
       (let [fields (:fields lay)
             names (mapv :name fields)
-            encs (into {} (map (fn [f] [(:name f) (encoder f offset (conj path (:name f)))]) fields))
+            encs (into {} (map (fn [f] [(:name f) (encoder f offset (conj path (:name f)) init?)]) fields))
             member-error
             (fn [v]
               (throw (ex-info (str "babashka.ffi: " (at-path path) "union value "
@@ -2168,26 +2222,27 @@
             sz (long (:size el))
             encs (delay
                    (object-array
-                    (map (fn [i] (encoder el (+ offset (* (long i) sz)) (conj path i))) (range n))))
+                    (map (fn [i] (encoder el (+ offset (* (long i) sz)) (conj path i) init?)) (range n))))
             {array-class :class array-layout :layout} (bulk-carrier (:type el))
             ;; the element count is part of the layout, so a value of another
             ;; length is an error, as a struct value with another field set is
             length-error
             (fn [v]
-              (throw (ex-info (str "babashka.ffi: " (at-path path) "array value needs " n " elements, got "
+              (throw (ex-info (str "babashka.ffi: " (at-path path) "array value needs "
+                                   (when init? "at most ") n " elements, got "
                                    (if (or (sequential? v) (some-> v class .isArray))
                                      (count v)
                                      (pr-str v)))
                               {:value v :count n :path path})))]
         (fn [arena seg v]
           (when-not (and (or (sequential? v) (some-> v class .isArray))
-                         (= n (count v)))
+                         (if init? (<= (count v) n) (= n (count v))))
             (length-error v))
           (if (and array-class (instance? array-class v))
-            (copy-array v seg array-layout offset n)
+            (copy-array v seg array-layout offset (count v))
             (let [^objects encs @encs]
               (if (or (vector? v) (some-> v class .isArray))
-                (dotimes [i n] ((aget encs i) arena seg (nth v i)))
+                (dotimes [i (count v)] ((aget encs i) arena seg (nth v i)))
                 (loop [i 0 s (seq v)]
                   (when s
                     ((aget encs i) arena seg (first s))

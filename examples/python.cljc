@@ -79,12 +79,11 @@
 (def py-method-def
   [:struct [[:ml-name :string] [:ml-meth :pointer] [:ml-flags :int] [:ml-doc :pointer]]])
 (def METH-VARARGS 1)
-(def mdef (ffi/alloc (ffi/global-arena) py-method-def))
-(ffi/write mdef py-method-def
-           {:ml-name (ffi/string->ptr (ffi/global-arena) "bb_fib")
-            :ml-meth bb-fib
-            :ml-flags METH-VARARGS
-            :ml-doc ffi/null})
+(def mdef
+  (ffi/alloc-from (ffi/global-arena) py-method-def
+                  {:ml-name "bb_fib"
+                   :ml-meth bb-fib
+                   :ml-flags METH-VARARGS}))
 
 (def py-fn (py-cfunction-new mdef ffi/null ffi/null))
 (py-dict-set-item globals "bb_fib" py-fn)

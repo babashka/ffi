@@ -211,6 +211,95 @@
             (is (zero? ((ffi/cfn "gettimeofday" [:pointer :pointer] :int) p nil)))
             (is (< 1700000000 (:sec (ffi/read p tv))))))))))
 
+(deftest alloc-from-test
+  (let [opts [:struct [[:id :int]
+                       [:size point]
+                       [:pad :float]
+                       [:v [:array :int 4]]
+                       [:u [:union [[:i :int] [:d :double]]]]
+                       [:name :string]]]
+        zero {:id 0 :size {:x 0 :y 0} :pad 0 :v [0 0 0 0] :name nil}
+        read-opts #(dissoc (ffi/read % opts) :u)]
+    (ffi/with-open [arena (ffi/confined-arena)]
+      (testing "an init map writes its fields and leaves the others zero"
+        (is (= (assoc zero :pad 32) (read-opts (ffi/alloc-from arena opts {:pad 32.0})))))
+      (testing "a nested init map leaves its missing fields zero"
+        (is (= (assoc zero :size {:x 0 :y 5})
+               (read-opts (ffi/alloc-from arena opts {:size {:y 5}})))))
+      (testing "a short init vector leaves the trailing elements zero"
+        (is (= [1 2 0 0] (ffi/read (ffi/alloc-from arena [:array :int 4] [1 2]) [:array :int 4]))))
+      (testing "a one-element init vector is written once"
+        (is (= [1 0 0 0] (ffi/read (ffi/alloc-from arena [:array :int 4] [1]) [:array :int 4]))))
+      (testing "an init map in an array of structs leaves its missing fields zero"
+        (is (= [{:x 0 :y 1} {:x 0 :y 0}]
+               (ffi/read (ffi/alloc-from arena [:array point 2] [{:y 1}]) [:array point 2]))))
+      (testing "an init map for an array is rejected"
+        (is (thrown-with-msg? js/Error #"array value needs at most 4 elements"
+                              (ffi/alloc-from arena [:array :int 4] {2 1}))))
+      (testing "an array layout without a count has the length of the init value"
+        (doseq [init [[1 2 3] (list 1 2 3) #js [1 2 3] (js/Int32Array. #js [1 2 3])]]
+          (let [p (ffi/alloc-from arena [:array :int] init)]
+            (is (= 12 (ffi/size p)))
+            (is (= [1 2 3] (ffi/read p [:array :int 3]))))))
+      (testing "an empty init value for an array layout without a count returns a pointer of size 0"
+        (doseq [init [[] (js/Int32Array. 0)]]
+          (let [p (ffi/alloc-from arena [:array :int] init)]
+            (is (zero? (ffi/size p)))
+            (is (not (ffi/null? p))))))
+      (testing "an array layout without a count rejects nil, a number and a map"
+        (doseq [init [nil 3 {0 1}]]
+          (is (thrown-with-msg? js/Error #"needs a sequential value or an array"
+                                (ffi/alloc-from arena [:array :int] init)))))
+      (testing "an array layout with count 0 is rejected"
+        (is (thrown-with-msg? js/Error #"needs a positive element count"
+                              (ffi/alloc-from arena [:array :int 0] []))))
+      (testing "a struct field, an array element, alloc and write reject an array layout without a count"
+        (doseq [f [#(ffi/alloc-from arena [:struct [[:v [:array :int]]]] {:v [1]})
+                   #(ffi/alloc-from arena [:array [:array :int]] [[1]])
+                   #(ffi/alloc arena [:array :int])
+                   #(ffi/write (ffi/alloc arena 16) [:array :int] [1])]]
+          (is (thrown-with-msg? js/Error #"an array layout is \[:array elem n\]" (f)))))
+      (testing "a typed array of the element type is copied"
+        (is (= [1 -2 3 0] (ffi/read (ffi/alloc-from arena [:array :int 4] (js/Int32Array. #js [1 -2 3])) [:array :int 4])))
+        (is (= [1.5 0] (ffi/read (ffi/alloc-from arena [:array :double 2] (js/Float64Array. #js [1.5])) [:array :double 2])))
+        (is (= [7 0] (ffi/read (ffi/alloc-from arena [:array :long 2] (js/BigInt64Array. #js [(js/BigInt 7)])) [:array :long 2]))))
+      (testing "an Int32Array for :uint writes the same bytes as a vector"
+        (is (= [4294967295 1]
+               (ffi/read (ffi/alloc-from arena [:array :uint 2] (js/Int32Array. #js [-1 1])) [:array :uint 2])
+               (ffi/read (ffi/alloc-from arena [:array :uint 2] [-1 1]) [:array :uint 2]))))
+      (testing "an Int32Array in a struct field is written at the offset of the field"
+        (is (= (assoc zero :v [1 2 3 0])
+               (read-opts (ffi/alloc-from arena opts {:v (js/Int32Array. #js [1 2 3])})))))
+      (testing "a typed array longer than the layout is rejected"
+        (is (thrown-with-msg? js/Error #"array value needs at most 2 elements, got 3"
+                              (ffi/alloc-from arena [:array :int 2] (js/Int32Array. 3)))))
+      (testing "an init vector longer than the array is rejected"
+        (is (thrown-with-msg? js/Error #"array value needs at most 4 elements, got 5"
+                              (ffi/alloc-from arena [:array :int 4] [1 2 3 4 5]))))
+      (testing "an init map with an unknown field is rejected, and squint prints the keyword :nope as a string"
+        (is (thrown-with-msg? js/Error #"unknown field (:nope|\"nope\")"
+                              (ffi/alloc-from arena opts {:nope 1}))))
+      (testing "a union init pair writes the named member"
+        (is (= 2.5 (ffi/read (ffi/alloc-from arena opts {:u [:d 2.5]}) (ffi/place opts [:u :d])))))
+      (testing "a string for a :string field is copied into the arena"
+        (is (= "box" (:name (read-opts (ffi/alloc-from arena opts {:name "box"}))))))
+      (testing "a type keyword :int takes a scalar init value"
+        (is (= 42 (ffi/read (ffi/alloc-from arena :int 42) :int))))
+      (testing "a type keyword :pointer takes a pointer"
+        (let [p (ffi/alloc arena :int)]
+          (is (= (ffi/address p)
+                 (ffi/address (ffi/read (ffi/alloc-from arena :pointer p) :pointer))))))
+      (testing "a type keyword :string copies the string into the arena"
+        (is (= "hi" (ffi/ptr->string (ffi/read (ffi/alloc-from arena :string "hi") :pointer)))))
+      (testing "an integer byte count is rejected"
+        (is (thrown-with-msg? js/Error #"alloc-from takes a type keyword or a layout, got 16"
+                              (ffi/alloc-from arena 16 1))))
+      (testing "alloc rejects an init map in place of the alignment"
+        (is (thrown-with-msg? js/Error #"alloc takes a power of two as alignment, got"
+                              #_{:clj-kondo/ignore [:type-mismatch]} (ffi/alloc arena opts {:pad 32.0}))))
+      (testing "alloc takes an integer alignment for an array layout"
+        (is (zero? (mod (ffi/address (ffi/alloc arena [:array :int 4] 8)) 8)))))))
+
 (defn- sizeless [arena s]
   (ffi/segment (ffi/address (ffi/string->ptr arena s))))
 
