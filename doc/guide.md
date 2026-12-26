@@ -28,7 +28,8 @@ Without either setting, the JDK warns about native access.
   - [Read and write a struct](#read-and-write-a-struct)
   - [Fixed arrays](#fixed-arrays)
   - [Unions](#unions)
-  - [Initialize a struct](#initialize-a-struct)
+  - [Initializing a struct](#initializing-a-struct)
+  - [Initializing an array](#initializing-an-array)
   - [Out parameters](#out-parameters)
 - [Create a callback](#create-a-callback)
 - [Set the C locale](#set-the-c-locale)
@@ -667,6 +668,9 @@ The arena releases `p` and `q` when the body ends. It also releases them if the
 body throws. After release, memory access throws an `IllegalStateException`.
 C functions reject pointers from a closed arena.
 
+An arena keeps all its memory until it closes. In a long-running loop, open an
+arena for each iteration to keep memory from growing.
+
 > **_NOTE_** Do not close the arena while C uses its memory. C can continue to
 > use the memory after the arena closes.
 
@@ -992,11 +996,10 @@ To write one member directly, use its type. Every member starts at offset 0:
 A union is not passed by value in a signature, alone or inside a struct.
 Declare `:pointer` and read it from memory.
 
-### Initialize a struct
+### Initializing a struct
 
-Use `alloc-from` to allocate memory and write a value to it. A struct field
-the value omits stays zero, and so does an array element past the end of the
-value:
+To initialize a struct, use `alloc-from`. It allocates memory and writes a value
+to it. You can omit struct fields from the init map. Omitted fields are zero.
 
 ```clojure
 (def box [:struct [[:width :int] [:height :int] [:pad :float] [:title :string]]])
@@ -1005,30 +1008,25 @@ value:
 ;;=> {:width 0, :height 0, :pad 32.0, :title nil}
 ```
 
-Use it where C code writes a designated initializer such as
-`&(box){ .pad = 32 }`.
+In C, you would write this as `&(box){ .pad = 32 }`.
 
-Pass a string for a `:string` field. `alloc-from` copies it into the arena:
+To set a `:string` field, pass a string. The string is copied into the arena and
+lives as long as the struct:
 
 ```clojure
 (ffi/alloc-from arena box {:title "Hello" :width 420 :height 300})
 ```
 
-An unknown field is an error, as in `write`.
+An unknown field throws an exception. A missing field does not. To require all
+fields, use `alloc` and `write`.
 
-To check that a value is complete, use `alloc` and `write`. The `write` function
-throws for a missing field and for an array value of another length.
+### Initializing an array
 
-In a frame loop, open a confined arena for each frame. Each `alloc-from` call
-allocates new memory, and the arena keeps it until it closes.
-
-To pass a vector or a Java array to C, use `alloc-from` with an array layout
-without a count. The memory has the length of the value:
+To pass a vector or a Java array to a C function, use `alloc-from` with an array
+layout without a count. The memory has the length of the value:
 
 ```clojure
-(def xs (long-array [1 2 3]))
-
-(ffi/alloc-from arena [:array :long] xs)
+(ffi/alloc-from arena [:array :int] [1 2 3])
 ```
 
 To allocate more elements than the value has, add a count. The remaining
@@ -1039,10 +1037,10 @@ elements are zero:
 ;;=> [1 2 3 0]
 ```
 
-All other uses of an array layout need a count.
+Only `alloc-from` accepts an array layout without a count.
 
-A Java array of the element type, such as a `long[]` for `:long`, is copied in
-bulk.
+For large arrays, use a Java array of the element type, such as an `int[]` for
+`:int`. It is copied in bulk.
 
 ### Out parameters
 
