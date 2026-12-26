@@ -43,6 +43,9 @@ The guide in [doc/guide.md](../doc/guide.md) explains the API these use.
 
 - `sqlite.cljc` queries an in-memory sqlite database. It needs the sqlite3
   shared library, which macOS and most Linux systems already have.
+- `sqlite_vtab.cljc` queries a Clojure vector of maps with SQL, through a sqlite
+  virtual table. The module struct is made with `alloc-from`. It needs the
+  sqlite3 shared library.
 - `structs.clj` returns a struct by value and compares its speed with a
   primitive call.
 - `libffi.clj` binds libffi through `babashka.ffi` itself, then calls a

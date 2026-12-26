@@ -9,7 +9,7 @@ Accepted 2026-12-26. Proposed 2026-11-24. Implemented on branch
 
 Many C APIs take an options struct in which a zero field means the default.
 C callers fill one with a designated initializer, `&(cui_box){ .pad = 32 }`,
-and set two of forty fields. CUI, sokol and raylib config structs work this
+and set two of forty fields. CUI, sokol and libuv options structs work this
 way.
 
 `write` takes a struct value only with every field present, so the caller
@@ -101,6 +101,23 @@ get shorter. In `examples/python.cljc`, the method table omits `:ml-doc` and
 passes the name as a string. In `examples/libffi.clj`, the element list ends in
 NULL, which an array layout with one element more than the value writes.
 
+Other libraries with structs that callers fill in part:
+
+| library | struct | fields | evidence |
+|---|---|---|---|
+| sokol | `sapp_desc` | 36 | the header gives zero-initialized fields a default |
+| SQLite | `sqlite3_module` | 25 | `series.c` sets 10 and leaves the others 0 |
+| libuv | `uv_process_options_t` | 10 | the `spawn` example sets 3 of a zeroed struct |
+| SDL3 GPU | `SDL_GPUColorTargetInfo` | 13 | the test program zeroes it and sets 4 or 5 |
+
+In llama.cpp and miniaudio a C function fills the defaults, so a zeroed struct
+is wrong there.
+
+`examples/sqlite_vtab.cljc` uses alloc-from for `sqlite3_module`. It sets 10 of
+25 fields and runs on the JVM, babashka and Node.js. SQLite keeps the pointer
+after `sqlite3_create_module`, so the arena of the struct and its callbacks
+must stay open until the database is closed.
+
 Time per struct of 36 fields in ns, median of a timing loop with 200 structs
 per confined arena, on macOS arm64:
 
@@ -145,6 +162,12 @@ CFFI and FFM also take the length from the value. Only alloc-from accepts this
 layout, and only as t itself. A struct field, an array element, `alloc`, `read`
 and `write` need a count. An empty value returns a non-NULL pointer of size 0,
 as FFM `allocateFrom` does for an empty array.
+
+A string is copied into the arena of the struct, as in coffi, whose string
+type calls `arena.allocateFrom(String)`. ctypes and JNA tie the string to the
+struct object. LuaJIT and Python cffi leave its lifetime to the caller, as
+`write` does. `write` takes no arena, like FFM `MemorySegment.set`, so it never
+allocates.
 
 These calls are errors, so each can be added later:
 
