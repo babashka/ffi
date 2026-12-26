@@ -1014,7 +1014,13 @@ Pass a string for a `:string` field. `alloc-from` copies it into the arena:
 (ffi/alloc-from arena box {:title "Hello" :width 420 :height 300})
 ```
 
-An unknown field is an error, as in `write`. `write` takes every field.
+An unknown field is an error, as in `write`.
+
+To check that a value is complete, use `alloc` and `write`. The `write` function
+throws for a missing field and for an array value of another length.
+
+In a frame loop, open a confined arena for each frame. Each `alloc-from` call
+allocates new memory, and the arena keeps it until it closes.
 
 To pass a vector or a Java array to C, use `alloc-from` with an array layout:
 

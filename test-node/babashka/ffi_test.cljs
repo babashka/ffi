@@ -228,6 +228,16 @@
                (read-opts (ffi/alloc-from arena opts {:size {:y 5}})))))
       (testing "a short init vector leaves the trailing elements zero"
         (is (= [1 2 0 0] (ffi/read (ffi/alloc-from arena [:array :int 4] [1 2]) [:array :int 4]))))
+      (testing "a one-element init vector is written once"
+        (is (= [1 0 0 0] (ffi/read (ffi/alloc-from arena [:array :int 4] [1]) [:array :int 4]))))
+      (testing "an init map in an array of structs leaves its missing fields zero"
+        (is (= [{:x 0 :y 1} {:x 0 :y 0}]
+               (ffi/read (ffi/alloc-from arena [:array point 2] [{:y 1}]) [:array point 2]))))
+      (testing "an init map for an array is rejected"
+        (is (thrown-with-msg? js/Error #"array value needs at most 4 elements"
+                              (ffi/alloc-from arena [:array :int 4] {2 1}))))
+      (testing "an array layout without a count is rejected"
+        (is (thrown? js/Error (ffi/alloc-from arena [:array :int] [1 2]))))
       (testing "a typed array of the element type is copied"
         (is (= [1 -2 3 0] (ffi/read (ffi/alloc-from arena [:array :int 4] (js/Int32Array. #js [1 -2 3])) [:array :int 4])))
         (is (= [1.5 0] (ffi/read (ffi/alloc-from arena [:array :double 2] (js/Float64Array. #js [1.5])) [:array :double 2])))
