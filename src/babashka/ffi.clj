@@ -1557,8 +1557,8 @@
   For memory allocated by C, bind the allocator with cfn and release the
   result with the matching C deallocator.
 
-  CAUTION: Do not close the arena while C uses its memory.
-  C can access released memory."
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
   ([^Arena arena n]
    (let [[size align] (size-and-alignment n)]
      (alloc arena size align)))
@@ -1581,17 +1581,16 @@
     (count init)))
 
 (defn alloc-from
-  "Allocates zeroed native memory of type t in arena, writes init to it and
+  "Allocates native memory of type t in arena, initializes it with init and
   returns its pointer.
-  t is a type keyword or a layout. The memory uses natural alignment.
+  t is a type keyword or a layout.
 
-  A struct field missing from init stays zero.
-  An array element past the end of init stays zero.
+  Omitted struct fields and trailing array elements are zero.
   An array layout without a count, [:array elem], has the length of init.
-  A string for a :string field, or for t :string, is copied into arena.
+  A string for type :string is copied into arena.
 
-  CAUTION: Do not close the arena while C uses its memory.
-  C can access released memory."
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
   [^Arena arena t init]
   (when-not (or (keyword? t) (layout-vector? t))
     (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))

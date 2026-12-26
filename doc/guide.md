@@ -1066,11 +1066,16 @@ function and call it when you finish with the database:
 ;;=> 0
 ```
 
-For an in-out parameter, pass the start value to `alloc-from`:
+Some C functions read a value from a pointer and write a new value to it. To
+allocate such a pointer with an initial value, use `alloc-from`:
 
 ```clojure
-(def size (ffi/alloc-from arena :size_t 256))
+(def p (ffi/alloc-from arena :int 42))
+(ffi/read p :int)
+;;=> 42
 ```
+
+After the call, read the new value in the same way.
 
 ## Create a callback
 
