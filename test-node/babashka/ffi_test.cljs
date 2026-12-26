@@ -363,6 +363,12 @@
         (is (= 3 (ffi/read p :int 8)))
         (ffi/write p [:array :int 4] (js/Int32Array. #js [5 6 7 8]))
         (is (= [5 6 7 8] (ffi/read p [:array :int 4])))
+        (is (thrown-with-msg? js/Error #"array value needs 4 elements, got 3"
+                              (ffi/write p [:array :int 4] (js/Int32Array. 3))))
+        (ffi/write p [:array :uint 2] (js/Int32Array. #js [-1 1]))
+        (is (= [4294967295 1] (ffi/read p [:array :uint 2])))
+        (ffi/write p [:array :double 2] (js/Float64Array. #js [1.5 2.5]))
+        (is (= [1.5 2.5] (ffi/read p [:array :double 2])))
         (ffi/write p [:array :int 4] (list 9 9 9 9))
         (is (= [9 9 9 9] (ffi/read p [:array :int 4]))))))
   (testing "a char array in a struct, and the fixed-width string in it"

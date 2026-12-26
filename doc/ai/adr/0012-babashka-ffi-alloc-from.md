@@ -3,7 +3,8 @@
 ## Status
 
 Proposed 2026-11-24. The implementation is on branch `alloc-init` of
-babashka/ffi and is not merged.
+babashka/ffi and is not merged. Amended 2026-12-26: a published binding with
+options structs decides the merge.
 
 ## Context
 
@@ -91,3 +92,41 @@ brought alloc-from with 2 fields to 52 ns. It was dropped because it is a
 third cache on the same key as the layout and codec caches. Most of the
 difference is the layout-of lookup, 38 ns for this layout, which a faster
 layout cache would remove for every caller.
+
+## Amendment 2026-12-26: use cases, and arrays after the bulk copy
+
+The need came from a CUI demo. `cui_box` has 36 fields and a widget sets one
+or two. `write` rejects the partial map, so the demo carried its own helper
+that writes each field through a place.
+
+Two examples in this repository also get shorter:
+
+- In `examples/python.cljc`, the method table omits `:ml-doc` and passes the
+  name as a string.
+- In `examples/libffi.clj`, the element list ends in NULL. An array layout with
+  one element more than the value writes that NULL.
+
+Array speed is not a reason for alloc-from. Since
+[#86](https://github.com/babashka/ffi/pull/86), `write` copies a Java array of
+the element type in bulk. For 100,000 longs on the JVM that takes about 14 us.
+For an array, alloc-from replaces an `alloc` and a `write`.
+
+A short array value is the open point. It writes the NULL terminator above, but
+it also accepts an array of the wrong length, which `write` rejects. Accepting
+short arrays later is additive. Rejecting them later is a breaking change.
+
+A Java array with a type keyword, `(alloc-from arena :byte bytes)`, was
+implemented on the branch and reverted. With `:byte` and 42 the call allocates
+one byte, and with `:byte` and a byte array it allocates one byte per element.
+The size must follow from t alone, so an array takes an `[:array t n]` layout.
+
+A frame loop needs a confined arena per frame. Each alloc-from takes new
+memory, so a longer-lived arena grows with every frame. The guide must state
+this when alloc-from is merged.
+
+The function is additive, so waiting breaks no caller. Merge it with the first
+published binding that fills options structs, such as CUI, sokol or raylib.
+Until then a binding can use a helper.
+
+Before the merge, `alloc-init` needs the bulk copy from `main` in its init
+encoder. Branch `alloc-from-bulk` has a version of that.

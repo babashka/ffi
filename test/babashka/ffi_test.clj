@@ -564,6 +564,46 @@
             (is (= [5 6 7 8] (ffi/read p [:array :int 4])))
             (ffi/write p [:array :int 4] (list 9 9 9 9))
             (is (= [9 9 9 9] (ffi/read p [:array :int 4]))))))
+      (testing "write copies a Java array of the element type"
+        (with-open [arena (ffi/confined-arena)]
+          (doseq [[t arr] [[:long (long-array [1 -2 3])] [:int (int-array [1 -2 3])]
+                           [:int16 (short-array [1 -2 3])] [:byte (byte-array [1 -2 3])]
+                           [:double (double-array [1 -2 3])] [:float (float-array [1 -2 3])]]
+                  :let [p (ffi/alloc arena [:array t 3])]]
+            (ffi/write p [:array t 3] arr)
+            (is (= [1.0 -2.0 3.0] (mapv double (ffi/read p [:array t 3]))) (str t)))))
+      (testing "an int[] and a vector write the same bytes for :uint"
+        (with-open [arena (ffi/confined-arena)]
+          (doseq [v [(int-array [-1 1]) [-1 1]]
+                  :let [p (ffi/alloc arena [:array :uint 2])]]
+            (ffi/write p [:array :uint 2] v)
+            (is (= [4294967295 1] (ffi/read p [:array :uint 2]))))))
+      (testing "write converts a long[] for :int and a byte[] for :bool"
+        (with-open [arena (ffi/confined-arena)]
+          (let [p (ffi/alloc arena 16)]
+            (ffi/write p [:array :int 2] (long-array [1 -2]))
+            (is (= [1 -2] (ffi/read p [:array :int 2])))
+            (ffi/write p [:array :bool 2] (byte-array [2 3]))
+            (is (= [1 1] (ffi/read p [:array :byte 2]))))))
+      (testing "write puts an int[] in a struct field at the offset of the field"
+        (with-open [arena (ffi/confined-arena)]
+          (let [t [:struct [[:id :int] [:v [:array :int 2]] [:end :int]]]
+                p (ffi/alloc arena t)]
+            (ffi/write p t {:id 7 :v (int-array [1 2]) :end 9})
+            (is (= {:id 7 :v [1 2] :end 9} (ffi/read p t))))))
+      (testing "write rejects a long[] with another length than the layout"
+        (with-open [arena (ffi/confined-arena)]
+          (let [p (ffi/alloc arena [:array :long 2])]
+            (doseq [n [1 3]]
+              (is (thrown-with-msg? Exception (re-pattern (str "array value needs 2 elements, got " n))
+                                    (ffi/write p [:array :long 2] (long-array n))))))))
+      (when-not (System/getProperty "babashka.version")
+        (testing "write of an int[] into too small memory throws and leaves the memory unchanged"
+          (with-open [arena (ffi/confined-arena)]
+            (let [p (ffi/alloc arena [:array :int 3])]
+              (is (thrown? IndexOutOfBoundsException
+                           (ffi/write p [:array :int 4] (int-array [1 2 3 4]))))
+              (is (= [0 0 0] (ffi/read p [:array :int 3])))))))
       (testing "a char array in a struct, and the fixed-width string in it"
         (with-open [arena (ffi/confined-arena)]
           (let [p (ffi/alloc arena bone)]
