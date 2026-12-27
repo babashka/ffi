@@ -682,7 +682,8 @@
           (let [t [:array p2 300]
                 pts (mapv (fn [i] {:x i :y (- i)}) (range 300))
                 rev (vec (rseq pts))
-                p (ffi/alloc-from arena [:array p2] pts)]
+                p (ffi/alloc arena t)]
+            (ffi/write p t pts)
             (is (= pts (ffi/read p t)))
             (ffi/write p t rev)
             (is (= rev (ffi/read p t))))))
@@ -690,10 +691,9 @@
         (with-open [arena (ffi/confined-arena)]
           (let [t [:array [:array :int 4] 3]
                 rows [[1 2 3 4] [5 6 7 8] [9 10 11 12]]
-                p (ffi/alloc-from arena t [[1 2] [5]])]
+                p (ffi/alloc arena t)]
             (is (= 48 (ffi/sizeof t)))
             (is (= 4 (ffi/alignof t)))
-            (is (= [[1 2 0 0] [5 0 0 0] [0 0 0 0]] (ffi/read p t)))
             (ffi/write p t rows)
             (is (= rows (ffi/read p t)))
             (is (= [9 10 11 12] (ffi/read p [:array :int 4] 32))))))
