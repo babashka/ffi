@@ -1463,7 +1463,7 @@
 
 ;; The struct codecs live with the libffi call path, below.
 (declare ^:private decoder ^:private encoder ^:private read-elements
-         ^:private write-elements ^:private write-array-layout)
+         ^:private write-array-layout)
 
 (defn- element-count
   "Returns the element count of array layout t. Throws if t is invalid."
@@ -1472,9 +1472,10 @@
     (if (and (= 3 (count t)) (integer? n) (pos? n)
              (or (vector? (nth t 1)) (contains? sizes (nth t 1))))
       (long n)
+      ;; layout-of throws the error for an invalid layout
       (long (:count (layout-of t))))))
 
-;; a key per array length would fill the layout cache
+;; layout-of does not cache arrays, so compute their size from the element type
 (defn- type-size ^long [t]
   (cond (keyword? t) (long (or (sizes t) (:size (layout-of t))))
         (array-layout? t) (* (element-count t) (type-size (nth t 1)))
@@ -1482,7 +1483,7 @@
 
 (defn- type-align ^long [t]
   (if (array-layout? t)
-    (do (element-count t)
+    (do (element-count t) ;; throws if t is invalid
         (type-align (nth t 1)))
     (long (:align (layout-of t)))))
 
@@ -1597,54 +1598,6 @@
                      {:alignment alignment})))
    ;; Arena.allocate(byteSize) guarantees only alignment 1.
    (.allocate arena (long (first (size-and-alignment n))) (long alignment))))
-
-(declare write string->ptr)
-
-(defn- init-count
-  "Returns the element count of init, or nil if t is not an array layout without a count."
-  [t init]
-  (when (and (= :array (first t)) (= 2 (count t)))
-    (when-not (or (sequential? init) (some-> init class .isArray))
-      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
-                      {:type t :value init})))
-    (count init)))
-
-(defn alloc-from
-  "Allocates native memory of type t in arena, initializes it with init and
-  returns its pointer.
-  t is a type keyword or a layout.
-
-  Omitted struct fields and trailing array elements are zero.
-  An array layout without a count, [:array elem], has the length of init.
-  A string for type :string is copied into arena.
-
-  CAUTION: Do not close the arena while C uses its memory. This can stop the
-  process."
-  [^Arena arena t init]
-  (when-not (or (keyword? t) (layout-vector? t))
-    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
-                    {:type t})))
-  (if (keyword? t)
-    (let [p (alloc arena t)]
-      (if (= :string t)
-        (write p :pointer (if (string? init) (string->ptr arena init) init))
-        (write p t init))
-      p)
-    (if (array-layout? t)
-      (let [n (init-count t init)]
-        (if (and n (zero? (long n)))
-          (.allocate arena 0 (long (:align (layout-of (second t)))))
-          (let [n (element-count (if n (conj t n) t))
-                et (nth t 1)
-                size (type-size et)
-                align (if (keyword? et) size (type-align et))
-                p (.allocate arena (* n size) align)]
-            (write-elements arena p et n size init true)
-            p)))
-      (let [lay (layout-of t)
-            p (.allocate arena (long (:size lay)) (long (:align lay)))]
-        ((cached-codec :init t) arena p init)
-        p))))
 
 ;; -- scalar access sites ------------------------------------------------------
 ;;
@@ -2349,6 +2302,7 @@
 
     (scalar-reader (:type lay) offset)))
 
+;; the IFn$OLO hint lets callers use invokePrim, which does not box the offset
 (defn- element-reader
   "Returns a function of a segment and an offset that reads scalar type t."
   ^clojure.lang.IFn$OLO [t]
@@ -2366,6 +2320,7 @@
     :float (fn [^MemorySegment seg ^long off] (get-f32 seg off))
     :string (fn [^MemorySegment seg ^long off] (string-at (get-i64 seg off)))))
 
+;; the IFn$OLOO hint lets callers use invokePrim, which does not box the offset
 (defn- element-writer
   "Returns a function of a segment, an offset and a value that writes scalar
   type t, or nil if t is :string."
@@ -2449,6 +2404,52 @@
   (let [n (element-count t)
         et (nth t 1)]
     (write-elements nil seg et n (type-size et) v false)))
+
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (when-not (or (sequential? init) (some-> init class .isArray))
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))
+    (count init)))
+
+(defn alloc-from
+  "Allocates native memory of type t in arena, initializes it with init and
+  returns its pointer.
+  t is a type keyword or a layout.
+
+  Omitted struct fields and trailing array elements are zero.
+  An array layout without a count, [:array elem], has the length of init.
+  A string for type :string is copied into arena.
+
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
+  [^Arena arena t init]
+  (when-not (or (keyword? t) (layout-vector? t))
+    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
+                    {:type t})))
+  (if (keyword? t)
+    (let [p (alloc arena t)]
+      (if (= :string t)
+        (write p :pointer (if (string? init) (string->ptr arena init) init))
+        (write p t init))
+      p)
+    (if (array-layout? t)
+      (let [n (init-count t init)]
+        (if (and n (zero? (long n)))
+          (.allocate arena 0 (long (:align (layout-of (second t)))))
+          (let [n (element-count (if n (conj t n) t))
+                et (nth t 1)
+                size (type-size et)
+                align (if (keyword? et) size (type-align et))
+                p (.allocate arena (* n size) align)]
+            (write-elements arena p et n size init true)
+            p)))
+      (let [lay (layout-of t)
+            p (.allocate arena (long (:size lay)) (long (:align lay)))]
+        ((cached-codec :init t) arena p init)
+        p))))
 
 ;; libffi's FFI_TYPE_* codes, from ffi.h
 (def ^:private ffi-type-codes
