@@ -884,7 +884,7 @@
             p)
           (let [lay (layout-of t)
                 ^Pointer p (alloc arena (:size lay) (:align lay))]
-            ((cached-codec :init t lay) arena (.-addr p) init)
+            ((cached-codec :init t) arena (.-addr p) init)
             p))))))
 
 (defn string->ptr
@@ -967,7 +967,9 @@
 (defn- cache-assoc
   "Returns m with v at k. A full cache starts again with only this entry."
   [m k v]
-  (if (<= cache-limit (count m)) {k v} (assoc m k v)))
+  (if (and (<= cache-limit (count m)) (not (contains? m k)))
+    {k v}
+    (assoc m k v)))
 
 (defn- array-layout? [t]
   (and (vector? t) (= :array (first t))))
@@ -1042,12 +1044,15 @@
   "Returns the size of a type keyword or struct layout, in bytes. The size
   of a struct includes padding."
   [t]
-  (:size (layout-of t)))
+  (element-size t))
 
 (defn alignof
   "Returns the alignment, in bytes, of type keyword t or of a struct layout."
   [t]
-  (:align (layout-of t)))
+  (if (array-layout? t)
+    (do (element-count t)
+        (alignof (nth t 1)))
+    (:align (layout-of t))))
 
 ;; -- scalar access ------------------------------------------------------------
 
@@ -1235,41 +1240,40 @@
 ;; Keyed on the layout as written, never on the resolved map: a squint map
 ;; key that holds a map matches any other, so [kind lay] would hand a nested
 ;; layout the codec of whatever was cached first.
-(defn- cached-codec [kind t lay]
+(defn- cached-codec [kind t]
   (let [k (if squint? (str (name kind) "|" (layout-key t)) [kind t])]
     (or (get @codec-cache k)
-        (let [v (case kind
+        (let [lay (layout-of t)
+              v (case kind
                   :decode (decoder lay 0)
                   :encode (encoder lay 0)
                   :init (encoder lay 0 [] true))]
           (swap! codec-cache cache-assoc k v)
           v))))
 
-;; Array layouts bypass the caches: a key per length would fill them.
-
-(defn- element-size [et]
-  (or (when (keyword? et) (sizes* et))
-      (:size (layout-of et))))
-
 (defn- element-count
   "Returns the element count of array layout t. Throws if t is invalid."
   [t]
   (let [n (nth t 2 nil)
         et (nth t 1 nil)]
-    (if (and (= 3 (count t)) (integer? n) (pos? n) (keyword? et) (sizes* et))
+    (if (and (= 3 (count t)) (integer? n) (pos? n)
+             (or (vector? et) (and (keyword? et) (sizes* et))))
       n
       (:count (layout-of t)))))
+
+;; a key per array length would fill the layout cache
+(defn- element-size [t]
+  (cond (keyword? t) (or (sizes* t) (:size (layout-of t)))
+        (array-layout? t) (* (element-count t) (element-size (nth t 1)))
+        :else (:size (layout-of t))))
 
 (defn- read-elements [p base et n size]
   (let [get-fn (when (keyword? et) (scalar-get* et))
         at (fn [i] (+ base (js/BigInt (* i size))))
-        dec (cond get-fn (fn [i] (get-fn base (* i size)))
-                  (array-layout? et) (let [m (element-count et)
-                                           e (nth et 1)
-                                           esize (element-size e)]
-                                       (fn [i] (read-elements p (at i) e m esize)))
-                  :else (let [f (cached-codec :decode et (layout-of et))]
-                          (fn [i] (f p (at i)))))]
+        dec (if get-fn
+              (fn [i] (get-fn base (* i size)))
+              (let [f (cached-codec :decode et)]
+                (fn [i] (f p (at i)))))]
     (mapv dec (range n))))
 
 (defn- write-elements
@@ -1293,7 +1297,7 @@
       (when (pos? c)
         (.exportArrayBufferView nffi v base (.-byteLength v)))
 
-      (and plain? (not (every? (fn [x] (or (number? x) (bigint? x))) xs)))
+      (and plain? (not (every? (fn [x] (or (number? x) (bigint? x) (nil? x) (instance? Pointer x))) xs)))
       (slow)
 
       :else
@@ -1305,15 +1309,8 @@
             (dotimes [i c]
               (set-fn base (* i size) (coerce (nth xs i)))))
 
-          (array-layout? et)
-          (let [m (element-count et)
-                e (nth et 1)
-                esize (element-size e)]
-            (dotimes [i c]
-              (write-elements arena (at i) e m esize (nth xs i) init?)))
-
           :else
-          (let [enc (cached-codec (if init? :init :encode) et (layout-of et))]
+          (let [enc (cached-codec (if init? :init :encode) et)]
             (dotimes [i c]
               (enc arena (at i) (nth xs i)))))
         (catch :default e
@@ -1352,7 +1349,7 @@
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))
-           ((cached-codec :decode t lay) p (+ (.-addr p) (js/BigInt offset))))
+           ((cached-codec :decode t) p (+ (.-addr p) (js/BigInt offset))))
          :else
          (throw (ex-info (str "babashka.ffi: cannot read type " t) {:type t})))))))
 
@@ -1383,7 +1380,7 @@
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))
-           ((cached-codec :encode t lay) nil (+ (.-addr p) (js/BigInt offset)) v))
+           ((cached-codec :encode t) nil (+ (.-addr p) (js/BigInt offset)) v))
          :else
          (throw (ex-info (str "babashka.ffi: cannot write type " t) {:type t}))))
      nil)))

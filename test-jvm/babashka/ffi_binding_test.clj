@@ -190,7 +190,7 @@
                             (out "%d" true))))))
 
 (deftest layout-cache-test
-  (let [caches [@#'ffi/layout-cache @#'ffi/codec-cache @#'ffi/element-cache]
+  (let [caches [@#'ffi/layout-cache @#'ffi/codec-cache]
         sizes (fn [] (mapv (comp count deref) caches))
         point [:struct [[:x :int] [:y :int]]]
         access (fn [arena t v]
@@ -212,4 +212,5 @@
           (ffi/alloc-from arena [:struct [[(keyword (str "f" i)) :int]]] {}))
         (is (= {:x 1 :y 2} (ffi/read (ffi/alloc-from arena point {:x 1 :y 2}) point)))
         (is (contains? @@#'ffi/layout-cache point))
+        (is (not-any? (comp map? second) (keys @@#'ffi/codec-cache)))
         (is (every? #(<= % 256) (sizes)))))))

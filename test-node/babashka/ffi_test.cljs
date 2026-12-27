@@ -390,6 +390,34 @@
         (is (thrown-with-msg? js/Error #"at \[1 0\], a [:\"]?int\"? field cannot take \"two\""
                               (ffi/write p [:array [:array :int 2] 2] [[1 2] ["two" 4]])))))))
 
+(deftest array-layout-elements-test
+  (testing "an array of 300 structs holds each element"
+    (ffi/with-open [arena (ffi/confined-arena)]
+      (let [t [:array p2 300]
+            pts (mapv (fn [i] {:x i :y (- i)}) (range 300))
+            rev (vec (reverse pts))
+            p (ffi/alloc-from arena [:array p2] pts)]
+        (is (= pts (ffi/read p t)))
+        (ffi/write p t rev)
+        (is (= rev (ffi/read p t))))))
+  (testing "an array of arrays holds each row"
+    (ffi/with-open [arena (ffi/confined-arena)]
+      (let [t [:array [:array :int 4] 3]
+            rows [[1 2 3 4] [5 6 7 8] [9 10 11 12]]
+            p (ffi/alloc-from arena t [[1 2] [5]])]
+        (is (= 48 (ffi/sizeof t)))
+        (is (= 4 (ffi/alignof t)))
+        (is (= [[1 2 0 0] [5 0 0 0] [0 0 0 0]] (ffi/read p t)))
+        (ffi/write p t rows)
+        (is (= rows (ffi/read p t)))
+        (is (= [9 10 11 12] (ffi/read p [:array :int 4] 32))))))
+  (testing "nil and a pointer are valid :long elements"
+    (ffi/with-open [arena (ffi/confined-arena)]
+      (let [p (ffi/alloc-from arena [:array :long] [7 7])]
+        (ffi/write p [:array :long 2] [nil p])
+        (is (= 0 (js/Number (first (ffi/read p [:array :long 2])))))
+        (is (= (ffi/address p) (second (ffi/read p [:array :long 2]))))))))
+
 (deftest array-layout-test
   (testing "an array is its elements back to back"
     (is (= 16 (ffi/sizeof [:array :int 4])))
