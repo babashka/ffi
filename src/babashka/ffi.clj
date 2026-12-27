@@ -2446,8 +2446,9 @@
             (throw e)))))))
 
 (defn- write-array-layout [seg t v]
-  (let [et (nth t 1)]
-    (write-elements nil seg et (element-count t) (type-size et) v false)))
+  (let [n (element-count t)
+        et (nth t 1)]
+    (write-elements nil seg et n (type-size et) v false)))
 
 ;; libffi's FFI_TYPE_* codes, from ffi.h
 (def ^:private ffi-type-codes

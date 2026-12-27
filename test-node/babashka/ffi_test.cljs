@@ -473,7 +473,15 @@
   (testing "a malformed array layout is an error at resolve time"
     (is (thrown-with-msg? js/Error #"positive element count" (ffi/sizeof [:array :int 0])))
     (is (thrown-with-msg? js/Error #"is \[[:\"]?array\"? elem n\]" (ffi/sizeof [:array :int])))
-    (is (thrown-with-msg? js/Error #"[:\"]?void\"? is not an element" (ffi/sizeof [:array :void 2]))))
+    (is (thrown-with-msg? js/Error #"[:\"]?void\"? is not an element" (ffi/sizeof [:array :void 2])))
+    (ffi/with-open [arena (ffi/confined-arena)]
+      (let [p (ffi/alloc arena 16)]
+        (doseq [[re t] [[#"is \[[:\"]?array\"? elem n\]" [:array]]
+                        [#"positive element count" [:array :int 0]]
+                        [#"[:\"]?void\"? is not an element" [:array :void 2]]]]
+          (is (thrown-with-msg? js/Error re (ffi/read p t)))
+          (is (thrown-with-msg? js/Error re (ffi/write p t [1 2])))
+          (is (thrown-with-msg? js/Error re (ffi/alignof t)))))))
   (testing "C passes an array as a pointer, so a bare array is not a signature type"
     (is (thrown-with-msg? js/Error #"C passes an array as a pointer"
                           (ffi/cfn "abs" [[:array :int 4]] :int)))

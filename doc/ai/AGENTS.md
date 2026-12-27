@@ -238,8 +238,6 @@ Test conventions:
 clj-kondo --lint src test test-jvm test-node
 ```
 
-Two pre-existing infos about a redundant long coercion in ffi.clj are known.
-
 ## Measure
 
 There is no bench directory. Measure with criterium from a script:

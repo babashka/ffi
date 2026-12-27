@@ -700,7 +700,15 @@
       (testing "a malformed array layout is an error at resolve time"
         (is (thrown-with-msg? Exception #"positive element count" (ffi/sizeof [:array :int 0])))
         (is (thrown-with-msg? Exception #"is \[:array elem n\]" (ffi/sizeof [:array :int])))
-        (is (thrown-with-msg? Exception #":void is not an element" (ffi/sizeof [:array :void 2]))))
+        (is (thrown-with-msg? Exception #":void is not an element" (ffi/sizeof [:array :void 2])))
+        (with-open [arena (ffi/confined-arena)]
+          (let [p (ffi/alloc arena 16)]
+            (doseq [[re t] [[#"is \[:array elem n\]" [:array]]
+                            [#"positive element count" [:array :int 0]]
+                            [#":void is not an element" [:array :void 2]]]]
+              (is (thrown-with-msg? Exception re (ffi/read p t)))
+              (is (thrown-with-msg? Exception re (ffi/write p t [1 2])))
+              (is (thrown-with-msg? Exception re (ffi/alignof t)))))))
       (testing "C passes an array as a pointer, so a bare array is not a signature type"
         (is (thrown-with-msg? Exception #"C passes an array as a pointer"
                               (ffi/cfn "abs" [[:array :int 4]] :int)))
