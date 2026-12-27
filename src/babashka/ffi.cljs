@@ -797,7 +797,7 @@
 (defn- arena? [x]
   (instance? Arena x))
 
-(declare cached-codec layout-of write string->ptr)
+(declare layout-of)
 
 (defn- size-and-alignment [n]
   (cond (integer? n) [n 16]
@@ -839,47 +839,6 @@
      (when-not (= "auto" (.-kind arena))
        (.push (.-bufs arena) buf))
      (Pointer. (+ base (js/BigInt pad)) size arena buf))))
-
-(defn- init-count
-  "Returns the element count of init, or nil if t is not an array layout without a count."
-  [t init]
-  (when (and (= :array (first t)) (= 2 (count t)))
-    (cond
-      (js/ArrayBuffer.isView init) (.-length init)
-      (or (sequential? init) (array? init)) (count init)
-      :else
-      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
-                      {:type t :value init})))))
-
-(defn alloc-from
-  "Allocates native memory of type t in arena, initializes it with init and
-  returns its pointer.
-  t is a type keyword or a layout.
-
-  Omitted struct fields and trailing array elements are zero.
-  An array layout without a count, [:array elem], has the length of init.
-  A string for type :string is copied into arena.
-
-  CAUTION: Do not close the arena while C uses its memory. This can stop the
-  process."
-  [arena t init]
-  (when-not (or (keyword? t) (layout-vector? t))
-    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
-                    {:type t})))
-  (if (keyword? t)
-    (let [p (alloc arena t)]
-      (if (= :string t)
-        (write p :pointer (if (string? init) (string->ptr arena init) init))
-        (write p t init))
-      p)
-    (let [n (init-count t init)]
-      (if (= 0 n)
-        (alloc arena 0 (:align (layout-of (second t))))
-        (let [t (if n (conj t n) t)
-              lay (layout-of t)
-              ^Pointer p (alloc arena (:size lay) (:align lay))]
-          ((cached-codec :init t lay) arena (.-addr p) init)
-          p)))))
 
 (defn string->ptr
   "Copies s into arena as a NUL-terminated UTF-8 string and returns its
@@ -958,6 +917,16 @@
 (def ^:private layout-cache (atom {}))
 (def ^:private cache-limit 256)
 
+(defn- cache-assoc
+  "Returns m with v at k. A full cache starts again with only this entry."
+  [m k v]
+  (if (and (<= cache-limit (count m)) (not (contains? m k)))
+    {k v}
+    (assoc m k v)))
+
+(defn- array-layout? [t]
+  (and (vector? t) (= :array (first t))))
+
 (defn- layout-of* [t]
   (cond
     (and (vector? t) (= :struct (first t)))
@@ -1016,25 +985,44 @@
   A layout is a vector that starts with its kind, such as [:struct fields].
   A keyword is a primitive type."
   [t]
-  (if (keyword? t)
+  (if (or (keyword? t) (array-layout? t))
     (layout-of* t)
     (let [k (layout-key t)]
       (or (get @layout-cache k)
           (let [v (layout-of* t)]
-            (swap! layout-cache
-                   (fn [m] (if (<= cache-limit (count m)) m (assoc m k v))))
+            (swap! layout-cache cache-assoc k v)
             v)))))
+
+(defn- element-count
+  "Returns the element count of array layout t. Throws if t is invalid."
+  [t]
+  (let [n (nth t 2 nil)
+        et (nth t 1 nil)]
+    (if (and (= 3 (count t)) (integer? n) (pos? n)
+             (or (vector? et) (and (keyword? et) (sizes* et))))
+      n
+      ;; layout-of throws the error for an invalid layout
+      (:count (layout-of t)))))
+
+;; layout-of does not cache arrays, so compute their size from the element type
+(defn- element-size [t]
+  (cond (keyword? t) (or (sizes* t) (:size (layout-of t)))
+        (array-layout? t) (* (element-count t) (element-size (nth t 1)))
+        :else (:size (layout-of t))))
 
 (defn sizeof
   "Returns the size of a type keyword or struct layout, in bytes. The size
   of a struct includes padding."
   [t]
-  (:size (layout-of t)))
+  (element-size t))
 
 (defn alignof
   "Returns the alignment, in bytes, of type keyword t or of a struct layout."
   [t]
-  (:align (layout-of t)))
+  (if (array-layout? t)
+    (do (element-count t) ;; throws if t is invalid
+        (alignof (nth t 1)))
+    (:align (layout-of t))))
 
 ;; -- scalar access ------------------------------------------------------------
 
@@ -1222,16 +1210,66 @@
 ;; Keyed on the layout as written, never on the resolved map: a squint map
 ;; key that holds a map matches any other, so [kind lay] would hand a nested
 ;; layout the codec of whatever was cached first.
-(defn- cached-codec [kind t lay]
+(defn- cached-codec [kind t]
   (let [k (if squint? (str (name kind) "|" (layout-key t)) [kind t])]
     (or (get @codec-cache k)
-        (let [v (case kind
+        (let [lay (layout-of t)
+              v (case kind
                   :decode (decoder lay 0)
                   :encode (encoder lay 0)
                   :init (encoder lay 0 [] true))]
-          (swap! codec-cache
-                 (fn [m] (if (<= cache-limit (count m)) m (assoc m k v))))
+          (swap! codec-cache cache-assoc k v)
           v))))
+
+(defn- read-elements [p base et n size]
+  (let [get-fn (when (keyword? et) (scalar-get* et))
+        at (fn [i] (+ base (js/BigInt (* i size))))
+        dec (if get-fn
+              (fn [i] (get-fn base (* i size)))
+              (let [f (cached-codec :decode et)]
+                (fn [i] (f p (at i)))))]
+    (mapv dec (range n))))
+
+(defn- write-elements
+  "Writes value v at address base as n elements of type et. size is the byte
+  size of an element. See encoder for arena and init?."
+  [arena base et n size v init?]
+  (let [plain? (and (keyword? et) (not= :string et) (not= :bool et) (not= :pointer et))
+        ctor (when plain? (array-carriers* et))
+        bulk? (and ctor (instance? ctor v))
+        xs (cond (or bulk? (vector? v)) v
+                 (or (sequential? v) (array? v) (js/ArrayBuffer.isView v)) (vec v))
+        c (cond bulk? (.-length v) xs (count xs))
+        at (fn [i] (+ base (js/BigInt (* i size))))
+        ;; the array encoder throws the error that names the element
+        slow (fn [] ((encoder (layout-of [:array et n]) 0 [] init?) arena base v))]
+    (cond
+      (not (and xs (if init? (<= c n) (= n c))))
+      (slow)
+
+      bulk?
+      (when (pos? c)
+        (.exportArrayBufferView nffi v base (.-byteLength v)))
+
+      (and plain? (not (every? (fn [x] (or (number? x) (bigint? x) (nil? x) (instance? Pointer x))) xs)))
+      (slow)
+
+      :else
+      (try
+        (cond
+          (and (keyword? et) (not= :string et))
+          (let [set-fn (scalar-set* et)
+                coerce (arg-coercer* et)]
+            (dotimes [i c]
+              (set-fn base (* i size) (coerce (nth xs i)))))
+
+          :else
+          (let [enc (cached-codec (if init? :init :encode) et)]
+            (dotimes [i c]
+              (enc arena (at i) (nth xs i)))))
+        (catch :default e
+          (slow)
+          (throw e))))))
 
 ;; extent is the end offset used for bounds checks. See ADR 0006.
 (deftype Place [layout path decode encode extent]
@@ -1256,10 +1294,16 @@
          (instance? Place t)
          (do (check-bounds p offset (.-extent t))
              ((.-decode t) p (+ (.-addr p) (js/BigInt offset))))
+         (array-layout? t)
+         (let [n (element-count t)
+               et (nth t 1)
+               size (element-size et)]
+           (check-bounds p offset (* n size))
+           (read-elements p (+ (.-addr p) (js/BigInt offset)) et n size))
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))
-           ((cached-codec :decode t lay) p (+ (.-addr p) (js/BigInt offset))))
+           ((cached-codec :decode t) p (+ (.-addr p) (js/BigInt offset))))
          :else
          (throw (ex-info (str "babashka.ffi: cannot read type " t) {:type t})))))))
 
@@ -1281,13 +1325,66 @@
          (instance? Place t)
          (do (check-bounds p offset (.-extent t))
              ((.-encode t) nil (+ (.-addr p) (js/BigInt offset)) v))
+         (array-layout? t)
+         (let [n (element-count t)
+               et (nth t 1)
+               size (element-size et)]
+           (check-bounds p offset (* n size))
+           (write-elements nil (+ (.-addr p) (js/BigInt offset)) et n size v false))
          (layout-vector? t)
          (let [lay (layout-of t)]
            (check-bounds p offset (:size lay))
-           ((cached-codec :encode t lay) nil (+ (.-addr p) (js/BigInt offset)) v))
+           ((cached-codec :encode t) nil (+ (.-addr p) (js/BigInt offset)) v))
          :else
          (throw (ex-info (str "babashka.ffi: cannot write type " t) {:type t}))))
      nil)))
+
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (cond
+      (js/ArrayBuffer.isView init) (.-length init)
+      (or (sequential? init) (array? init)) (count init)
+      :else
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))))
+
+(defn alloc-from
+  "Allocates native memory of type t in arena, initializes it with init and
+  returns its pointer.
+  t is a type keyword or a layout.
+
+  Omitted struct fields and trailing array elements are zero.
+  An array layout without a count, [:array elem], has the length of init.
+  A string for type :string is copied into arena.
+
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
+  [arena t init]
+  (when-not (or (keyword? t) (layout-vector? t))
+    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
+                    {:type t})))
+  (if (keyword? t)
+    (let [p (alloc arena t)]
+      (if (= :string t)
+        (write p :pointer (if (string? init) (string->ptr arena init) init))
+        (write p t init))
+      p)
+    (let [n (init-count t init)]
+      (if (= 0 n)
+        (alloc arena 0 (:align (layout-of (second t))))
+        (if (array-layout? t)
+          (let [n (element-count (if n (conj t n) t))
+                et (nth t 1)
+                size (element-size et)
+                ^Pointer p (alloc arena (* n size) (if (keyword? et) size (alignof et)))]
+            (write-elements arena (.-addr p) et n size init true)
+            p)
+          (let [lay (layout-of t)
+                ^Pointer p (alloc arena (:size lay) (:align lay))]
+            ((cached-codec :init t) arena (.-addr p) init)
+            p))))))
 
 ;; -- bulk access ---------------------------------------------------------------
 
@@ -1454,7 +1551,7 @@
      (or (get @place-cache k)
          (let [[off lay] (resolve-path (layout-of t) path)
                v (Place. t path (decoder lay off) (encoder lay off path) (+ off (:size lay)))]
-           (swap! place-cache (fn [m] (if (<= cache-limit (count m)) m (assoc m k v))))
+           (swap! place-cache cache-assoc k v)
            v)))))
 
 ;; -- callbacks ----------------------------------------------------------------

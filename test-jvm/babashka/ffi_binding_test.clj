@@ -188,3 +188,29 @@
     (testing "inferred tails reject booleans"
       (is (thrown-with-msg? Exception #"cannot infer variadic tail type of class java.lang.Boolean"
                             (out "%d" true))))))
+
+(deftest layout-cache-test
+  (let [caches [@#'ffi/layout-cache @#'ffi/codec-cache]
+        sizes (fn [] (mapv (comp count deref) caches))
+        point [:struct [[:x :int] [:y :int]]]
+        access (fn [arena t v]
+                 (let [p (ffi/alloc-from arena [:array t] v)
+                       layout [:array t (count v)]]
+                   (ffi/write p layout v)
+                   (ffi/read p layout)))]
+    (run! #(reset! % {}) caches)
+    (with-open [arena (ffi/confined-arena)]
+      (testing "arrays of 300 lengths add no cache entry per length"
+        (doseq [[t x] [[:int 1] [:string nil] [point {:x 1 :y 2}] [[:array :int 2] [1 2]]]]
+          (access arena t [x])
+          (let [before (sizes)]
+            (doseq [n (range 2 301)]
+              (access arena t (vec (repeat n x))))
+            (is (= before (sizes)) (str t)))))
+      (testing "a layout is cached after 300 other struct layouts"
+        (doseq [i (range 300)]
+          (ffi/alloc-from arena [:struct [[(keyword (str "f" i)) :int]]] {}))
+        (is (= {:x 1 :y 2} (ffi/read (ffi/alloc-from arena point {:x 1 :y 2}) point)))
+        (is (contains? @@#'ffi/layout-cache point))
+        (is (not-any? (comp map? second) (keys @@#'ffi/codec-cache)))
+        (is (every? #(<= % 256) (sizes)))))))

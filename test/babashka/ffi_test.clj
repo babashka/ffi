@@ -668,10 +668,47 @@
                                   (ffi/write p [:array :int 4] [1 2 3 4 5])))
             (is (thrown-with-msg? Exception #"needs 4 elements, got 42"
                                   (ffi/write p [:array :int 4] 42))))))
+      (testing "an element error names the index of the element"
+        (with-open [arena (ffi/confined-arena)]
+          (let [p (ffi/alloc arena 16)]
+            (is (thrown-with-msg? Exception #"at \[1\], a :int field cannot take \"two\""
+                                  (ffi/write p [:array :int 2] [1 "two"])))
+            (is (thrown-with-msg? Exception #"at \[1 :x\], a :int field cannot take \"two\""
+                                  (ffi/write p [:array p2 2] [{:x 1 :y 2} {:x "two" :y 4}])))
+            (is (thrown-with-msg? Exception #"at \[1 0\], a :int field cannot take \"two\""
+                                  (ffi/write p [:array [:array :int 2] 2] [[1 2] ["two" 4]]))))))
+      (testing "an array of 300 structs holds each element"
+        (with-open [arena (ffi/confined-arena)]
+          (let [t [:array p2 300]
+                pts (mapv (fn [i] {:x i :y (- i)}) (range 300))
+                rev (vec (rseq pts))
+                p (ffi/alloc arena t)]
+            (ffi/write p t pts)
+            (is (= pts (ffi/read p t)))
+            (ffi/write p t rev)
+            (is (= rev (ffi/read p t))))))
+      (testing "an array of arrays holds each row"
+        (with-open [arena (ffi/confined-arena)]
+          (let [t [:array [:array :int 4] 3]
+                rows [[1 2 3 4] [5 6 7 8] [9 10 11 12]]
+                p (ffi/alloc arena t)]
+            (is (= 48 (ffi/sizeof t)))
+            (is (= 4 (ffi/alignof t)))
+            (ffi/write p t rows)
+            (is (= rows (ffi/read p t)))
+            (is (= [9 10 11 12] (ffi/read p [:array :int 4] 32))))))
       (testing "a malformed array layout is an error at resolve time"
         (is (thrown-with-msg? Exception #"positive element count" (ffi/sizeof [:array :int 0])))
         (is (thrown-with-msg? Exception #"is \[:array elem n\]" (ffi/sizeof [:array :int])))
-        (is (thrown-with-msg? Exception #":void is not an element" (ffi/sizeof [:array :void 2]))))
+        (is (thrown-with-msg? Exception #":void is not an element" (ffi/sizeof [:array :void 2])))
+        (with-open [arena (ffi/confined-arena)]
+          (let [p (ffi/alloc arena 16)]
+            (doseq [[re t] [[#"is \[:array elem n\]" [:array]]
+                            [#"positive element count" [:array :int 0]]
+                            [#":void is not an element" [:array :void 2]]]]
+              (is (thrown-with-msg? Exception re (ffi/read p t)))
+              (is (thrown-with-msg? Exception re (ffi/write p t [1 2])))
+              (is (thrown-with-msg? Exception re (ffi/alignof t)))))))
       (testing "C passes an array as a pointer, so a bare array is not a signature type"
         (is (thrown-with-msg? Exception #"C passes an array as a pointer"
                               (ffi/cfn "abs" [[:array :int 4]] :int)))

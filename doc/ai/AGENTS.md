@@ -119,6 +119,8 @@ Adding or changing a type keyword touches each of these. Keep them in sync.
 - binding.clj bits-ret-fn, the same table over raw long bits for the JVM path
 - ffi.clj sizes, array-carriers, signature-layout, exact-layout, ffi-type-codes
 - the case tables in read, write and place
+- ffi.clj scalar-reader and scalar-writer for a field, element-reader and
+  element-writer for an array element
 - the callback return coercion in ffm-callback and libffi-callback
 - ffi.clj closure-arg-codes and closure-ret-codes, and the codes in
   LibffiClosure.java, which reads each argument by its code
@@ -235,8 +237,6 @@ Test conventions:
 ```sh
 clj-kondo --lint src test test-jvm test-node
 ```
-
-Two pre-existing infos about a redundant long coercion in ffi.clj are known.
 
 ## Measure
 

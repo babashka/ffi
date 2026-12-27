@@ -912,13 +912,13 @@
   #{:struct :array :union})
 
 (defn- layout-vector? [t]
-  (and (vector? t) (contains? layout-kinds (first t))))
+  (and (vector? t) (contains? layout-kinds (nth t 0 nil))))
 
 (defn- struct-layout? [t]
   (and (vector? t) (= :struct (first t))))
 
 (defn- array-layout? [t]
-  (and (vector? t) (= :array (first t))))
+  (and (vector? t) (identical? :array (nth t 0 nil))))
 
 (defn- union-layout? [t]
   (and (vector? t) (= :union (first t))))
@@ -1462,36 +1462,66 @@
    :int16 2 :uint16 2 :int8 1 :uint8 1 :byte 1 :char 1 :bool 1})
 
 ;; The struct codecs live with the libffi call path, below.
-(declare ^:private decoder ^:private encoder)
+(declare ^:private decoder ^:private encoder ^:private read-elements
+         ^:private write-array-layout)
+
+(defn- element-count
+  "Returns the element count of array layout t. Throws if t is invalid."
+  ^long [t]
+  (let [n (nth t 2 nil)]
+    (if (and (= 3 (count t)) (integer? n) (pos? n)
+             (or (vector? (nth t 1)) (contains? sizes (nth t 1))))
+      (long n)
+      ;; layout-of throws the error for an invalid layout
+      (long (:count (layout-of t))))))
+
+;; layout-of does not cache arrays, so compute their size from the element type
+(defn- type-size ^long [t]
+  (cond (keyword? t) (long (or (sizes t) (:size (layout-of t))))
+        (array-layout? t) (* (element-count t) (type-size (nth t 1)))
+        :else (long (:size (layout-of t)))))
+
+(defn- type-align ^long [t]
+  (if (array-layout? t)
+    (do (element-count t) ;; throws if t is invalid
+        (type-align (nth t 1)))
+    (long (:align (layout-of t)))))
 
 ;; Building a codec walks the layout and allocates a tree of closures, which
 ;; costs several times the access it performs. Both are built at offset zero
 ;; and cached per layout; a nonzero offset reads through a slice, so striding
 ;; over an array of structs does not fill the cache with one entry per index.
 (def ^:private codec-cache (atom {}))
-(def ^:private codec-cache-limit 256)
+(def ^:private cache-limit 256)
 
-(defn- cached-codec [kind lay]
-  (let [k [kind lay]]
+(defn- cache-assoc
+  "Returns m with v at k. A full cache starts again with only this entry."
+  [m k v]
+  (if (and (<= cache-limit (count m)) (not (contains? m k)))
+    {k v}
+    (assoc m k v)))
+
+(defn- cached-codec [kind t]
+  (let [k [kind t]]
     (or (get @codec-cache k)
-        (let [v (case kind
+        (let [lay (layout-of t)
+              v (case kind
                   :decode (decoder lay 0)
                   :encode (encoder lay 0)
                   :init (encoder lay 0 [] true))]
-          (swap! codec-cache
-                 (fn [m] (if (<= codec-cache-limit (count m)) m (assoc m k v))))
+          (swap! codec-cache cache-assoc k v)
           v))))
 
 (defn sizeof
   "Returns the size of a type keyword or struct layout, in bytes. The size
   of a struct includes padding."
   [t]
-  (long (:size (layout-of t))))
+  (type-size t))
 
 (defn alignof
   "Returns the alignment, in bytes, of type keyword t or of a struct layout."
   [t]
-  (long (:align (layout-of t))))
+  (type-align t))
 
 (defn confined-arena
   "Returns an arena for one thread.
@@ -1539,7 +1569,7 @@
   alignment 16."
   [n]
   (cond (integer? n) [(long n) 16]
-        (keyword? n) (let [size (long (sizeof n))] [size (max 1 (min 8 size))])
+        (keyword? n) (let [size (sizeof n)] [size (max 1 (min 8 size))])
         (layout-vector? n) (let [lay (layout-of n)] [(:size lay) (:align lay)])
         :else (throw (ex-info (str "babashka.ffi: alloc takes an integer byte count, a type keyword or a layout, got " (pr-str n))
                               {:n n}))))
@@ -1568,46 +1598,6 @@
                      {:alignment alignment})))
    ;; Arena.allocate(byteSize) guarantees only alignment 1.
    (.allocate arena (long (first (size-and-alignment n))) (long alignment))))
-
-(declare write string->ptr)
-
-(defn- init-count
-  "Returns the element count of init, or nil if t is not an array layout without a count."
-  [t init]
-  (when (and (= :array (first t)) (= 2 (count t)))
-    (when-not (or (sequential? init) (some-> init class .isArray))
-      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
-                      {:type t :value init})))
-    (count init)))
-
-(defn alloc-from
-  "Allocates native memory of type t in arena, initializes it with init and
-  returns its pointer.
-  t is a type keyword or a layout.
-
-  Omitted struct fields and trailing array elements are zero.
-  An array layout without a count, [:array elem], has the length of init.
-  A string for type :string is copied into arena.
-
-  CAUTION: Do not close the arena while C uses its memory. This can stop the
-  process."
-  [^Arena arena t init]
-  (when-not (or (keyword? t) (layout-vector? t))
-    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
-                    {:type t})))
-  (if (keyword? t)
-    (let [p (alloc arena t)]
-      (if (= :string t)
-        (write p :pointer (if (string? init) (string->ptr arena init) init))
-        (write p t init))
-      p)
-    (let [n (init-count t init)]
-      (if (and n (zero? (long n)))
-        (.allocate arena 0 (long (:align (layout-of (second t)))))
-        (let [lay (layout-of (if n (conj t n) t))
-              p (.allocate arena (long (:size lay)) (long (:align lay)))]
-          ((cached-codec :init lay) arena p init)
-          p)))))
 
 ;; -- scalar access sites ------------------------------------------------------
 ;;
@@ -1686,8 +1676,10 @@
          (instance? Place t)
          ((.-decode ^Place t) (if (zero? off) seg (.asSlice seg off)))
          (layout-vector? t)
-         (let [dec (cached-codec :decode (layout-of t))]
-           (dec (if (zero? off) seg (.asSlice seg off))))
+         (let [seg (if (zero? off) seg (.asSlice seg off))]
+           (if (array-layout? t)
+             (read-elements seg t)
+             ((cached-codec :decode t) seg)))
          :else
          (throw (ex-info (str "babashka.ffi: cannot read type " t) {:type t})))))))
 
@@ -1716,8 +1708,10 @@
          (instance? Place t)
          ((.-encode ^Place t) nil (if (zero? off) seg (.asSlice seg off)) v)
          (layout-vector? t)
-         (let [lay (layout-of t)]
-           ((cached-codec :encode lay) nil (if (zero? off) seg (.asSlice seg off)) v))
+         (let [seg (if (zero? off) seg (.asSlice seg off))]
+           (if (array-layout? t)
+             (write-array-layout seg t v)
+             ((cached-codec :encode t) nil seg v)))
          :else
          (throw (ex-info (str "babashka.ffi: cannot write type " t) {:type t}))))
      nil)))
@@ -1889,7 +1883,7 @@
         (let [[off lay] (resolve-path (layout-of t) path)
               v {:decode (decoder lay off)
                  :encode (encoder lay off path)}]
-          (swap! field-cache (fn [m] (if (<= codec-cache-limit (count m)) m (assoc m k v))))
+          (swap! field-cache cache-assoc k v)
           v))))
 
 (defn place
@@ -1971,7 +1965,6 @@
 
 ;; Immutable layouts make resolved values safe to cache.
 (def ^:private layout-cache (atom {}))
-(def ^:private layout-cache-limit 256)
 
 (declare ^:private layout-of*)
 
@@ -1987,9 +1980,9 @@
     (layout-of* t)
     (or (get @layout-cache t)
         (let [v (layout-of* t)]
-          ;; Keep the first 256 layouts. Generated layouts do not evict this set.
-          (swap! layout-cache
-                 (fn [m] (if (<= layout-cache-limit (count m)) m (assoc m t v))))
+          ;; a key per array length would fill the cache
+          (when-not (array-layout? t)
+            (swap! layout-cache cache-assoc t v))
           v))))
 
 (defn- layout-of*
@@ -2309,6 +2302,155 @@
 
     (scalar-reader (:type lay) offset)))
 
+;; the IFn$OLO hint lets callers use invokePrim, which does not box the offset
+(defn- element-reader
+  "Returns a function of a segment and an offset that reads scalar type t."
+  ^clojure.lang.IFn$OLO [t]
+  (case t
+    (:int :int32) (fn [^MemorySegment seg ^long off] (get-i32 seg off))
+    (:uint :uint32) (fn [^MemorySegment seg ^long off] (bit-and (get-i32 seg off) 0xFFFFFFFF))
+    (:long :ulong :int64 :uint64 :size_t :ssize_t) (fn [^MemorySegment seg ^long off] (get-i64 seg off))
+    :pointer (fn [^MemorySegment seg ^long off] (MemorySegment/ofAddress (get-i64 seg off)))
+    :int16 (fn [^MemorySegment seg ^long off] (get-i16 seg off))
+    :uint16 (fn [^MemorySegment seg ^long off] (bit-and (get-i16 seg off) 0xFFFF))
+    :bool (fn [^MemorySegment seg ^long off] (not (zero? (get-i8 seg off))))
+    (:int8 :byte :char) (fn [^MemorySegment seg ^long off] (get-i8 seg off))
+    :uint8 (fn [^MemorySegment seg ^long off] (bit-and (get-i8 seg off) 0xFF))
+    :double (fn [^MemorySegment seg ^long off] (get-f64 seg off))
+    :float (fn [^MemorySegment seg ^long off] (get-f32 seg off))
+    :string (fn [^MemorySegment seg ^long off] (string-at (get-i64 seg off)))))
+
+;; the IFn$OLOO hint lets callers use invokePrim, which does not box the offset
+(defn- element-writer
+  "Returns a function of a segment, an offset and a value that writes scalar
+  type t, or nil if t is :string."
+  ^clojure.lang.IFn$OLOO [t]
+  (case t
+    (:int :uint :int32 :uint32) (fn [^MemorySegment seg ^long off v] (set-i32 seg off (long v)))
+    (:long :ulong :int64 :uint64 :size_t :ssize_t) (fn [^MemorySegment seg ^long off v] (set-i64 seg off (long v)))
+    :pointer (fn [^MemorySegment seg ^long off v] (set-i64 seg off (long (pointer-address v))))
+    (:int16 :uint16) (fn [^MemorySegment seg ^long off v] (set-i16 seg off (long v)))
+    :bool (fn [^MemorySegment seg ^long off v] (set-i8 seg off (if v 1 0)))
+    (:int8 :uint8 :byte :char) (fn [^MemorySegment seg ^long off v] (set-i8 seg off (long v)))
+    :double (fn [^MemorySegment seg ^long off v] (set-f64 seg off (double v)))
+    :float (fn [^MemorySegment seg ^long off v] (set-f32 seg off v))
+    :string nil))
+
+(defn- read-elements [^MemorySegment seg t]
+  (let [n (element-count t)
+        et (nth t 1)
+        size (type-size et)
+        ^objects out (object-array n)]
+    (if (keyword? et)
+      (let [r (element-reader et)]
+        (dotimes [i n]
+          (aset out i (.invokePrim r seg (* i size)))))
+      (let [dec (cached-codec :decode et)]
+        (dotimes [i n]
+          (aset out i (dec (.asSlice seg (* i size)))))))
+    (clojure.lang.LazilyPersistentVector/createOwning out)))
+
+(defn- write-strings
+  "Writes the first c elements of xs to seg as :string elements."
+  [arena ^MemorySegment seg xs ^long c]
+  (dotimes [i c]
+    (let [x (nth xs i)]
+      (set-i64 seg (* 8 i) (long (pointer-address (if (string? x) (string->ptr arena x) x)))))))
+
+(defn- write-elements
+  "Writes value v to seg as n elements of type et. size is the byte size of
+  an element. See encoder for arena and init?."
+  [arena ^MemorySegment seg et n size v init?]
+  (let [n (long n)
+        size (long size)
+        array? (and (some? v) (.isArray (class v)))
+        c (long (if (or array? (sequential? v)) (count v) -1))
+        {array-class :class array-layout :layout} (when array? (bulk-carrier et))
+        ;; the array encoder throws the error that names the element
+        slow (fn [] ((encoder (layout-of [:array et n]) 0 [] init?) arena seg v))]
+    (cond
+      (not (if init? (<= 0 c n) (= n c)))
+      (slow)
+
+      (and array-class (instance? array-class v))
+      (copy-array v seg array-layout 0 c)
+
+      :else
+      (let [xs (if (or array? (vector? v)) v (vec v))
+            w (when (keyword? et) (element-writer et))]
+        (try
+          (cond
+            (= :string et)
+            (write-strings arena seg xs c)
+
+            (nil? w)
+            (let [enc (cached-codec (if init? :init :encode) et)]
+              (dotimes [i c]
+                (enc arena (.asSlice seg (* i size)) (nth xs i))))
+
+            (or (= :pointer et) (= :bool et))
+            (dotimes [i c]
+              (.invokePrim w seg (* i size) (nth xs i)))
+
+            :else
+            (let [coerce (arg-coercer et)]
+              (dotimes [i c]
+                (.invokePrim w seg (* i size) (coerce (nth xs i))))))
+          (catch Exception e
+            (slow)
+            (throw e)))))))
+
+(defn- write-array-layout [seg t v]
+  (let [n (element-count t)
+        et (nth t 1)]
+    (write-elements nil seg et n (type-size et) v false)))
+
+(defn- init-count
+  "Returns the element count of init, or nil if t is not an array layout without a count."
+  [t init]
+  (when (and (= :array (first t)) (= 2 (count t)))
+    (when-not (or (sequential? init) (some-> init class .isArray))
+      (throw (ex-info (str "babashka.ffi: " (pr-str t) " needs a sequential value or an array, got " (pr-str init))
+                      {:type t :value init})))
+    (count init)))
+
+(defn alloc-from
+  "Allocates native memory of type t in arena, initializes it with init and
+  returns its pointer.
+  t is a type keyword or a layout.
+
+  Omitted struct fields and trailing array elements are zero.
+  An array layout without a count, [:array elem], has the length of init.
+  A string for type :string is copied into arena.
+
+  CAUTION: Do not close the arena while C uses its memory. This can stop the
+  process."
+  [^Arena arena t init]
+  (when-not (or (keyword? t) (layout-vector? t))
+    (throw (ex-info (str "babashka.ffi: alloc-from takes a type keyword or a layout, got " (pr-str t))
+                    {:type t})))
+  (if (keyword? t)
+    (let [p (alloc arena t)]
+      (if (= :string t)
+        (write p :pointer (if (string? init) (string->ptr arena init) init))
+        (write p t init))
+      p)
+    (if (array-layout? t)
+      (let [n (init-count t init)]
+        (if (and n (zero? (long n)))
+          (.allocate arena 0 (long (:align (layout-of (second t)))))
+          (let [n (element-count (if n (conj t n) t))
+                et (nth t 1)
+                size (type-size et)
+                align (if (keyword? et) size (type-align et))
+                p (.allocate arena (* n size) align)]
+            (write-elements arena p et n size init true)
+            p)))
+      (let [lay (layout-of t)
+            p (.allocate arena (long (:size lay)) (long (:align lay)))]
+        ((cached-codec :init t) arena p init)
+        p))))
+
 ;; libffi's FFI_TYPE_* codes, from ffi.h
 (def ^:private ffi-type-codes
   {:void 0 :float 2 :double 3
@@ -2356,7 +2498,7 @@
         (write p :pointer arr 16))
       (let [code (or (ffi-type-codes t)
                      (throw (ex-info (str "babashka.ffi: unknown type " t) {:type t})))
-            size (if (= :void t) 1 (long (sizeof t)))]
+            size (if (= :void t) 1 (sizeof t))]
         (write p :size_t size 0)
         (write p :uint16 size 8)
         (write p :uint16 code 10)
@@ -2518,11 +2660,12 @@
         (FunctionDescriptor/ofVoid args))))
 
   (defn- struct-return-slot
-    "Returns a function that writes a struct value of layout lay to a segment
+    "Returns a function that writes a struct value of layout t to a segment
     of this thread and returns the segment. The upcall stub copies the
     segment before the thread can call again."
-    [lay]
-    (let [enc (cached-codec :encode lay)
+    [t]
+    (let [enc (cached-codec :encode t)
+          lay (layout-of t)
           slot (ThreadLocal/withInitial
                 (reify java.util.function.Supplier
                   (get [_] (.allocate (Arena/ofAuto) (long (:size lay)) (long (:align lay))))))]
@@ -2548,14 +2691,15 @@
           struct-ret? (boolean (and rlay (= :struct (:type rlay))))
           struct-arg? (fn [lay] (= :struct (:type lay)))
           ^objects encs (object-array
-                         (map #(when (struct-arg? %) (cached-codec :encode %)) alays))
+                         (map (fn [t lay] (when (struct-arg? lay) (cached-codec :encode t)))
+                              argtypes alays))
           ^objects coercers (object-array
                              (map (fn [t lay] (when-not (struct-arg? lay) (arg-coercer t)))
                                   argtypes alays))
           ^longs byte-sizes (long-array (map #(long (:size %)) alays))
           ^longs aligns (long-array (map #(long (:align %)) alays))
           ^booleans string-arg? (boolean-array (map #(= :string %) argtypes))
-          decode (when struct-ret? (cached-codec :decode rlay))
+          decode (when struct-ret? (cached-codec :decode rettype))
           handle (delay (.downcallHandle ^Linker @linker*
                                          (if address @address (require-symbol lib sym))
                                          (struct-descriptor alays rlay)
@@ -2763,11 +2907,11 @@
         ;; Integer crossing the upcall boundary uncaught would kill the VM)
         ;; and hand f the declared types, not the carriers
         ret-c (cond (= :void rettype) nil
-                    (vector? rettype) (struct-return-slot (layout-of rettype))
+                    (vector? rettype) (struct-return-slot rettype)
                     :else (arg-coercer rettype))
         in-c (mapv (fn [t]
                      (cond
-                       (vector? t) (cached-codec :decode (layout-of t))
+                       (vector? t) (cached-codec :decode t)
                        (= :bool t) (fn [a] (narrow-ret :bool a))
                        (= :pointer t) (fn [a] (MemorySegment/ofAddress (long a)))
                        ;; an unsigned narrow integer can arrive sign-extended
@@ -2856,14 +3000,14 @@
         alays (mapv layout-of argtypes)
         cif (libffi-cif arena "callback" argtypes rettype alays nil)
         kinds (int-array (map #(closure-arg-codes (if (vector? %) :struct %)) argtypes))
-        decs (object-array (map (fn [t lay] (when (vector? t) (cached-codec :decode lay)))
-                                argtypes alays))
+        decs (object-array (map (fn [t] (when (vector? t) (cached-codec :decode t)))
+                                argtypes))
         sizes (long-array (map #(long (:size %)) alays))
         ret-kind (closure-ret-codes (cond (= :void rettype) :void
                                           (vector? rettype) :struct
                                           :else (carrier rettype)))
         ret (cond (= :void rettype) nil
-                  (vector? rettype) (let [enc (cached-codec :encode (layout-of rettype))]
+                  (vector? rettype) (let [enc (cached-codec :encode rettype)]
                                       (fn [seg v] (enc nil seg v)))
                   :else (arg-coercer rettype))
         ret-size (if (= :void rettype) 0 (sizeof rettype))
