@@ -10,7 +10,7 @@ Clojure, babashka and Node.js.
 - Errors: a statically linked executable names static linking as the cause when it cannot load a library ([#74](https://github.com/babashka/ffi/issues/74))
 - Errors: in a native image (such as `bb`), a call through a function pointer throws if the arena of the pointer is closed or confined to another thread
 - Errors: on the JVM and in babashka, a `write` of a Java array that is longer than the memory throws before it writes any elements
-- Performance: the `write` function copies a Java array or typed array of the element type into an `[:array t n]` layout in bulk
+- Performance: `write` is much faster for Java arrays and JavaScript typed arrays
 - Performance: using arrays of many different lengths no longer slows down later reads and writes
 
 ## 0.1.3 (2026-11-09)
