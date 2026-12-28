@@ -14,6 +14,7 @@ Without either setting, the JDK warns about native access.
 
 - [Quickstart](#quickstart)
 - [Load a library](#load-a-library)
+  - [Find the file of a loaded library](#find-the-file-of-a-loaded-library)
 - [Bind a function](#bind-a-function)
   - [Bind an address](#bind-an-address)
   - [Define a wrapper with `defcfn`](#define-a-wrapper-with-defcfn)
@@ -184,6 +185,31 @@ returns the symbol from the selected library.
 The search can also find symbols from the dependencies. For example,
 `(ffi/find-symbol zlib "strlen")` returns the address of the C library's
 `strlen`.
+
+### Find the file of a loaded library
+
+On macOS and Linux, use the C function `dladdr` to find the file that a function
+comes from. The first field of the struct that `dladdr` fills is the file name:
+
+```clojure
+(def dladdr (ffi/cfn "dladdr" [:pointer :pointer] :int))
+
+(defn library-file
+  "Returns the file that contains the symbol sym of lib, or nil if not found."
+  [lib sym]
+  (with-open [arena (ffi/confined-arena)]
+    (let [info (ffi/alloc arena 32)]
+      (when-not (zero? (dladdr (ffi/find-symbol lib sym) info))
+        (ffi/read info :string)))))
+
+(library-file zlib "zlibVersion")
+;;=> "/usr/lib/libz.1.dylib"
+```
+
+On macOS, the file of a system library can be missing on disk, because system
+libraries live in the dyld shared cache.
+
+On Windows, use `GetModuleFileNameW` from `kernel32.dll`.
 
 ## Bind a function
 
