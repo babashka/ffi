@@ -3,15 +3,15 @@
 [babashka.ffi](https://github.com/babashka/ffi): call C libraries from
 Clojure, babashka and Node.js.
 
-## 0.2.4
+## 0.2.4 (2026-12-28)
 
-- In a native image, a call through a function pointer throws if the arena of the pointer is closed or confined to another thread
-- A binding with an atom or var as `:library` uses the new library after the value changes, instead of the library of the first call
-- [#74](https://github.com/babashka/ffi/issues/74): a statically linked executable throws an error that names static linking when it cannot load a library
-- `alloc-from` allocates memory and initializes it with a value. Omitted struct fields are zero
-- The `write` function copies a Java array or typed array of the element type into an `[:array t n]` layout in bulk
-- On the JVM and in babashka, a `write` of such an array into memory that is too small, closed or read-only throws the same exception as `write-array` and writes no elements
-- Reading and writing arrays of more than 256 different lengths does not slow down later access to other layouts
+- New: `alloc-from` allocates memory and initializes it with a value. Omitted struct fields are zero. This replaces an `alloc` followed by a `write`
+- REPL: a function with an atom or var as `:library` uses the new library after its value changes
+- Errors: a statically linked executable names static linking as the cause when it cannot load a library ([#74](https://github.com/babashka/ffi/issues/74))
+- Errors: in a native image (such as `bb`), a call through a function pointer throws if the arena of the pointer is closed or confined to another thread
+- Errors: on the JVM and in babashka, a `write` of a Java array that is longer than the memory throws before it writes any elements
+- Performance: the `write` function copies a Java array or typed array of the element type into an `[:array t n]` layout in bulk
+- Performance: using arrays of many different lengths no longer slows down later reads and writes
 
 ## 0.1.3 (2026-11-09)
 
