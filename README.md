@@ -13,7 +13,7 @@ The library has no dependencies beyond JDK 25.
 Status: experimental. The API can still change (although no changes are planned).
 
 ``` clojure
-org.babashka/ffi {:mvn/version "0.1.2"}
+org.babashka/ffi {:mvn/version "0.2.4"}
 ```
 
 ## Platforms

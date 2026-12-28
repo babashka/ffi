@@ -3,7 +3,7 @@
 [babashka.ffi](https://github.com/babashka/ffi): call C libraries from
 Clojure, babashka and Node.js.
 
-## Unreleased
+## 0.2.4
 
 - In a native image, a call through a function pointer throws if the arena of the pointer is closed or confined to another thread
 - A binding with an atom or var as `:library` uses the new library after the value changes, instead of the library of the first call
