@@ -41,7 +41,8 @@ jobs:
       # Oracle publishes no macOS x64 build after 25.0.1
       - uses: graalvm/setup-graalvm@v1
         with:
-          java-version: ${{ matrix.os == 'macos-15-intel' && '25.0.1' || '25' }}
+          version: ${{ matrix.os != 'macos-15-intel' && '25.6.5.1' || '' }}
+          java-version: ${{ matrix.os == 'macos-15-intel' && '25.0.1' || '' }}
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
 

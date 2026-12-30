@@ -18,13 +18,22 @@ import org.graalvm.word.WordFactory;
 public final class LibffiCapture {
     private LibffiCapture() {}
 
-    // A constant of the image, so the call compiles to a direct stub call.
-    private static final MethodHandle CALL = Linker.nativeLinker().downcallHandle(
-        FunctionDescriptor.ofVoid(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
-                                  ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG),
-        Linker.Option.captureCallState(
-            Linker.Option.captureStateLayout().memberLayouts().stream()
-                .map(MemoryLayout::name).flatMap(Optional::stream).toArray(String[]::new)));
+    // A constant of the image, so the call compiles to a direct stub call. The
+    // image build of GraalVM 25.0.x fails on it, so there it is null.
+    private static final MethodHandle CONSTANT =
+        System.getProperty("java.vendor.version", "").contains("GraalVM 25.0.") ? null : makeHandle();
+
+    // Made on first use if CONSTANT is null. A call through it takes about 5 us.
+    private static MethodHandle handle;
+
+    private static MethodHandle makeHandle() {
+        return Linker.nativeLinker().downcallHandle(
+            FunctionDescriptor.ofVoid(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                                      ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG),
+            Linker.Option.captureCallState(
+                Linker.Option.captureStateLayout().memberLayouts().stream()
+                    .map(MemoryLayout::name).flatMap(Optional::stream).toArray(String[]::new)));
+    }
 
     private static final class Posix {
         @CFunction("dlsym")
@@ -54,6 +63,7 @@ public final class LibffiCapture {
                 long handle = Platform.includedIn(Platform.DARWIN.class) ? -2L : 0L;
                 address = Posix.dlsym(WordFactory.pointer(handle), name).rawValue();
             }
+            if (CONSTANT == null) handle = makeHandle();
             ffiCall = MemorySegment.ofAddress(address);
         }
         return ffiCall;
@@ -67,7 +77,12 @@ public final class LibffiCapture {
     /** Calls ffi_call and writes the error codes to state. */
     public static void call(MemorySegment state, long cif, long fn, long rvalue, long avalues) {
         try {
-            CALL.invokeExact(ffiCall(), state, cif, fn, rvalue, avalues);
+            MemorySegment target = ffiCall();
+            if (CONSTANT != null) {
+                CONSTANT.invokeExact(target, state, cif, fn, rvalue, avalues);
+            } else {
+                handle.invokeExact(target, state, cif, fn, rvalue, avalues);
+            }
         } catch (RuntimeException | Error e) {
             throw e;
         } catch (Throwable e) {
