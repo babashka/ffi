@@ -54,6 +54,69 @@
                 #((ffi/cfn "abs" [:int] :int) -5))
   (report))
 
+(def ^:private windows?
+  (.startsWith (System/getProperty "os.name") "Windows"))
+
+(defn- ns-per-call [n f]
+  (dotimes [_ n] (f))
+  (let [t (System/nanoTime)]
+    (dotimes [_ n] (f))
+    (quot (- (System/nanoTime) t) n)))
+
+(defn- error-code-checks []
+  (println "error codes")
+  (when windows?
+    (run! ffi/load-library ["ucrtbase.dll" "kernel32.dll" "ws2_32.dll"]))
+  (let [fopen (ffi/cfn "fopen" [:string :string] :pointer {:error-code :errno})
+        failed-open #(fopen "/no/such/file" "r")]
+    (check "fopen with string arguments" [true 2]
+           (update (failed-open) 0 ffi/null?))
+    (check "wrong codes in 100000 calls while another thread allocates" 0
+           (let [stop (atom false)
+                 garbage (future (while (not @stop) (vec (range 1000))))
+                 bad (reduce (fn [bad _] (if (= 2 (second (failed-open))) bad (inc bad)))
+                             0 (range 100000))]
+             (reset! stop true)
+             @garbage
+             bad))
+    (check "a :void result is nil" nil
+           (first ((ffi/cfn "free" [:pointer] :void {:error-code :errno}) nil)))
+    (check "a struct argument" 3
+           (first ((ffi/cfn "p2_sum" [[:struct [[:x :int] [:y :int]]]] :int {:error-code :errno})
+                   {:x 1 :y 2})))
+    (check "a variadic tail inferred and declared" [6 6]
+           [(first ((ffi/cfn "var_int_sum" [:int :&] :long {:error-code :errno}) 3 1 2 3))
+            (first ((ffi/cfn "var_int_sum" [:int :& :int :int :int] :long {:error-code :errno})
+                    3 1 2 3))])
+    (let [seen (atom nil)
+          cmp (ffi/callback (ffi/global-arena)
+                            (fn [_ _] (reset! seen (second (failed-open))) 0)
+                            [:pointer :pointer] :int)
+          qsort (ffi/cfn "qsort" [:pointer :size_t :size_t :pointer] :void {:error-code :errno})]
+      (ffi/with-open [a (ffi/confined-arena)]
+        (check "a captured call inside a callback of a captured call" [nil 2]
+               [(first (qsort (ffi/alloc a 8) 2 4 cmp)) @seen]))))
+  (if windows?
+    (do
+      (check ":last-error of a Win32 function" [0 2]
+             ((ffi/cfn "DeleteFileA" [:string] :int {:error-code :last-error}) "no-such-file"))
+      (check ":last-error of a Winsock function, WSANOTINITIALISED" [-1 10093]
+             ((ffi/cfn "closesocket" [:size_t] :int {:error-code :last-error}) 1)))
+    (let [close (ffi/cfn "close" [:int] :int {:error-code :last-error})
+          plain (ffi/cfn "close" [:int] :int)
+          open (ffi/cfn "open" [:string :int :&] :int {:error-code :errno})]
+      (check ":last-error is errno" [-1 9] (close -1))
+      (check "the variadic open" [-1 2] (open "/no/such/file" 0))
+      (println "  close(-1), trampoline:" (ns-per-call 200000 #(plain -1)) "ns")
+      (println "  close(-1), :error-code:" (ns-per-call 200000 #(close -1)) "ns")))
+  (let [labs (ffi/cfn "abs" [:int] :int)
+        labs-code (ffi/cfn "abs" [:int] :int {:error-code :errno})
+        libffi-only (ffi/cfn "var_int_sum" [:int :& :int] :long)]
+    (println "  abs, trampoline:" (ns-per-call 200000 #(labs -5)) "ns")
+    (println "  abs, :error-code:" (ns-per-call 200000 #(labs-code -5)) "ns")
+    (println "  a two argument libffi call without the option:"
+             (ns-per-call 200000 #(libffi-only 1 5)) "ns")))
+
 (defn -main [& args]
   (when (= "--static" (first args))
     (static-checks)
@@ -276,6 +339,11 @@
                       #(ffi/callback (ffi/global-arena) identity [[:struct [[:x :int] [:y :int]]]] :int))
         (check-throws "a callback with eight arguments" #"libffi"
                       #(ffi/callback (ffi/global-arena) + (vec (repeat 8 :int)) :int))))
+
+    (if libffi?
+      (error-code-checks)
+      (check-throws ":error-code without libffi" #"libffi"
+                    #(ffi/cfn "abs" [:int] :int {:error-code :errno})))
 
     (println "a library in an atom")
     (let [[lib1 lib2] (map ffi/load-library (rest args))

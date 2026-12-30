@@ -1,0 +1,69 @@
+name: error-code spike
+
+on:
+  push:
+    branches: [error-code-spike]
+
+jobs:
+  image:
+    name: ${{ matrix.os }}, ${{ matrix.ref }}${{ matrix.mostly_static && ', mostly static' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-2022]
+        ref: [error-code-spike, main]
+        mostly_static: ['']
+        include:
+          - os: ubuntu-latest
+            ref: error-code-spike
+            mostly_static: 'true'
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      FFI_TEST_MOSTLY_STATIC: ${{ matrix.mostly_static }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      # the libffi that babashka links
+      - uses: actions/checkout@v4
+        with:
+          repository: babashka/babashka
+          path: target/babashka
+
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # Oracle publishes no macOS x64 build after 25.0.1
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: ${{ matrix.os == 'macos-15-intel' && '25.0.1' || '25' }}
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: DeLaGuardo/setup-clojure@13.4
+        with:
+          cli: latest
+          bb: latest
+
+      - name: Static libffi
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$VCPKG_INSTALLATION_ROOT/vcpkg.exe" install libffi:x64-windows-static-md
+            lib="$(cygpath -w "$(ls "$VCPKG_INSTALLATION_ROOT"/installed/x64-windows-static-md/lib/*ffi*.lib | head -1)")"
+          else
+            cd target/babashka
+            lib="$(script/setup-libffi)"
+          fi
+          echo "BABASHKA_LIBFFI=$lib" >> "$GITHUB_ENV"
+
+      - name: Build and run the native image
+        run: bb test:native
+
+      - name: Image size
+        if: always()
+        run: ls -l target/native/ffi-native-test*

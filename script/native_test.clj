@@ -94,6 +94,7 @@
                "src-java/babashka/ffi/impl/FfiTrampoline.java"
                "src-java/babashka/ffi/impl/FfiTrampolineOrdered.java"
                "src-java/babashka/ffi/impl/Libffi.java"
+               "src-java/babashka/ffi/impl/LibffiCapture.java"
                "src-java/babashka/ffi/impl/LibffiClosure.java")
 
       (step "compiling the namespaces")
@@ -124,12 +125,22 @@
               ["-EBABASHKA_FEATURE_LIBFFI"]
               (when static?
                 ["--static" "--libc=musl"])
+              (when (= "true" (System/getenv "FFI_TEST_MOSTLY_STATIC"))
+                ["-H:+StaticExecutableWithDynamicLibC"])
               (when libffi
-                [(str "-H:NativeLinkerOption="
-                      (if (= "system" libffi) "-lffi" (str (fs/absolutize libffi))))])
+                (map #(str "-H:NativeLinkerOption=" %)
+                     (if (= "system" libffi)
+                       ["-lffi"]
+                       ;; a static libffi: :error-code looks up ffi_call by name
+                       [(str (fs/absolutize libffi))
+                        (cond (fs/windows?) "/EXPORT:ffi_call"
+                              (str/starts-with? (System/getProperty "os.name") "Mac")
+                              "-Wl,-exported_symbol,_ffi_call"
+                              :else "-Wl,--export-dynamic-symbol=ffi_call")])))
               ["-o" (str (fs/path out "ffi-native-test"))
                "babashka.ffi.native_test"])))
 
+    (println "image size:" (fs/size image))
     (step "running the image")
     (if static?
       (p/shell (str (fs/absolutize image)) "--static")

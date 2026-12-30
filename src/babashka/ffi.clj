@@ -938,6 +938,48 @@
          ^:private libffi-cfn ^:private libffi-available? ^:private struct-ffm-cfn
          ^:private jvm-cfn)
 
+(declare ^:private libffi)
+
+(def ^:private capture-size
+  (.byteSize (java.lang.foreign.Linker$Option/captureStateLayout)))
+
+(defn- capture-name
+  "Returns the FFM name of the error code that code selects on this OS."
+  [code]
+  (if (and (= :last-error code) (= :windows (os-key))) "GetLastError" "errno"))
+
+(defn- capture-offset [code]
+  (.byteOffset (java.lang.foreign.Linker$Option/captureStateLayout)
+               ^"[Ljava.lang.foreign.MemoryLayout$PathElement;"
+               (into-array java.lang.foreign.MemoryLayout$PathElement
+                           [(java.lang.foreign.MemoryLayout$PathElement/groupElement
+                             ^String (capture-name code))])))
+
+(defn- with-code
+  "Returns [result code] if state is a segment, or result if state is nil."
+  [^MemorySegment state offset result]
+  (if state
+    [result (long (.get state ValueLayout/JAVA_INT (long offset)))]
+    result))
+
+(defn- check-error-code!
+  "Throws if this host cannot return the error code of the signature."
+  [sym argtypes rettype code]
+  (when-not (contains? #{:errno :last-error} code)
+    (throw (ex-info (str "babashka.ffi: unknown :error-code " (pr-str code)
+                         ", expected :errno or :last-error")
+                    {:error-code code})))
+  (when (vector? rettype)
+    (throw (ex-info "babashka.ffi: :error-code does not support a struct return type"
+                    {:symbol sym :rettype rettype})))
+  (when native-image?
+    (when-not (libffi-available?)
+      (throw (unsupported-ex sym argtypes rettype
+                             ":error-code in a native image goes through libffi, and this build has none")))
+    (when-not ((:capture-available? @libffi))
+      (throw (unsupported-ex sym argtypes rettype
+                             ":error-code needs an image that exports ffi_call")))))
+
 (defn- variadic-libffi-cfn
   "A variadic binding through libffi: one cif per distinct tail shape,
   cached. libffi applies the platform's variadic convention from
@@ -945,7 +987,7 @@
   apply. The cache starts over past 64 shapes, so a binding that sees ever
   new tails does not hold native memory without bound; the garbage
   collector releases a dropped shape's cif."
-  [lib sym fixed rettype]
+  [lib sym fixed rettype code]
   (let [nf (count fixed)
         cache (atom {})
         address (symbol-address lib sym)]
@@ -968,7 +1010,7 @@
                                          :else (assoc (if (> (count m) 64) {} m)
                                                       tail-types
                                                       (delay (libffi-cfn lib sym (into fixed tail-types)
-                                                                         rettype nf address))))))
+                                                                         rettype nf address code))))))
                           tail-types))]
           (apply f args)))
       {:babashka.ffi/backend :libffi} sym (conj fixed :&) rettype)))
@@ -1007,7 +1049,7 @@
   is resolved once here and the call infers nothing. In a native image the
   call goes through libffi with the variadic convention; on the JVM one FFM
   handle with firstVariadicArg. The arity is exact: fixed plus tail."
-  [lib sym fixed tail rettype structs?]
+  [lib sym fixed tail rettype structs? code]
   (doseq [t (conj fixed rettype)] (when-not (vector? t) (carrier t)))
   (let [nf (count fixed)
         all-types (into fixed tail)
@@ -1019,16 +1061,16 @@
       (throw (unsupported-ex sym all-types rettype
                              "a variadic call in a native image goes through libffi, and this build has none")))
     (if native-image?
-      (let [call (libffi-cfn lib sym all-types rettype nf nil)]
+      (let [call (libffi-cfn lib sym all-types rettype nf nil code)]
         (binding-with-meta (fn [& args]
                      (when-not (= n (count args)) (arity-error (count args)))
                      (apply call args))
           {:babashka.ffi/backend :libffi} sym (into (conj fixed :&) tail) rettype))
       (let [shown (into (conj fixed :&) tail)]
         (cond
-          structs?
+          (or structs? code)
           (struct-ffm-cfn lib sym all-types rettype
-                          {:first-variadic nf :argtypes shown})
+                          {:first-variadic nf :argtypes shown :error-code code})
           (<= n max-class-arity)
           (jvm-cfn lib sym all-types rettype {:first-variadic nf :argtypes shown})
           :else
@@ -1041,11 +1083,11 @@
   native image the call goes through libffi (an FFM handle is interpreted
   there, which costs microseconds); on the JVM one FFM handle per distinct
   tail shape, cached."
-  [lib sym fixed argtypes rettype structs?]
+  [lib sym fixed argtypes rettype structs? code]
   (doseq [t (conj fixed rettype)] (when-not (vector? t) (carrier t)))
   (cond
-    (not native-image?) (variadic-ffm-cfn lib sym fixed rettype structs?)
-    (libffi-available?) (variadic-libffi-cfn lib sym fixed rettype)
+    (not native-image?) (variadic-ffm-cfn lib sym fixed rettype structs? code)
+    (libffi-available?) (variadic-libffi-cfn lib sym fixed rettype code)
     :else (throw (unsupported-ex sym argtypes rettype
                                  "a variadic call in a native image goes through libffi, and this build has none"))))
 
@@ -1067,7 +1109,7 @@
 
   (defn- variadic-ffm-cfn
     "Creates a variadic JVM binding that infers tail types per call."
-    [lib sym fixed rettype structs?]
+    [lib sym fixed rettype structs? code]
     (let [nf (count fixed)
           cache (atom {})
           last-hit (volatile! nil)
@@ -1079,9 +1121,10 @@
             (or (get @cache k)
                 (let [all-types (into fixed (map tail-type) tail)
                       f (cond
-                          structs?
+                          (or structs? code)
                           (struct-ffm-cfn nil sym all-types rettype
-                                          {:first-variadic nf :address address :argtypes shown})
+                                          {:first-variadic nf :address address :argtypes shown
+                                           :error-code code})
                           (<= (count all-types) max-class-arity)
                           (jvm-cfn nil @address all-types rettype
                                    {:first-variadic nf :sym sym :argtypes shown})
@@ -1134,8 +1177,8 @@
 
 (defn- bind-cfn
   "Returns the binding of a valid signature. The mechanism depends on the
-  signature and the host."
-  [lib sym argtypes rettype]
+  signature and the host. code is the :error-code option or nil."
+  [lib sym argtypes rettype code]
   (let [[fixed tail :as variadic] (check-variadic-marker argtypes)
         ;; any vector on a type position is a layout; layout-of says which
         ;; kinds exist
@@ -1144,8 +1187,11 @@
       ;; a declared tail shape is resolved once, here, like a fixed
       ;; signature; only the calling convention is variadic. See ADR 0007.
       (and variadic (seq tail))
-      (declared-variadic-cfn lib sym fixed tail rettype structs?)
-      variadic (variadic-cfn lib sym fixed argtypes rettype structs?)
+      (declared-variadic-cfn lib sym fixed tail rettype structs? code)
+      variadic (variadic-cfn lib sym fixed argtypes rettype structs? code)
+      code (if native-image?
+             (libffi-cfn lib sym argtypes rettype nil nil code)
+             (struct-ffm-cfn lib sym argtypes rettype {:error-code code}))
       ;; the FFM linker builds a struct handle at run time, so the JVM needs
       ;; no libffi for this. An image cannot, and calls libffi instead.
       structs? (if native-image?
@@ -1175,8 +1221,12 @@
   A :& in argtypes declares a variadic C function. The types before :& are
   the fixed parameters. Types after :& declare the variadic argument types.
   With no types after :&, each call infers them from its values."
-  ([sym argtypes rettype] (cfn nil sym argtypes rettype))
+  ([sym argtypes rettype] (cfn nil sym argtypes rettype nil))
   ([lib sym argtypes rettype]
+   (if (map? rettype)
+     (cfn nil lib sym argtypes rettype)
+     (cfn lib sym argtypes rettype nil)))
+  ([lib sym argtypes rettype {code :error-code}]
    (when-not (or (string? sym) (native-segment? sym))
      (throw (if (instance? MemorySegment sym)
               (pointer-ex sym)
@@ -1199,12 +1249,13 @@
                             (pr-str argtypes))
                        {:argtypes argtypes :rettype rettype}))))
    (check-by-value! argtypes rettype)
+   (when code (check-error-code! sym argtypes rettype code))
    (if (and (string? sym)
             (follows? lib))
-     (let [make (fn [lib] (bind-cfn lib sym argtypes rettype))]
+     (let [make (fn [lib] (bind-cfn lib sym argtypes rettype code))]
        ;; making a binding checks the signature
        (binding-with-meta nil (meta (make lib)) sym argtypes rettype lib make))
-     (bind-cfn lib sym argtypes rettype))))
+     (bind-cfn lib sym argtypes rettype code))))
 
 (defn- fixed-cfn
   [lib sym argtypes rettype]
@@ -1442,13 +1493,15 @@
           name (with-meta name (cond-> (meta name)
                                  ;; :library selects the library. It is not
                                  ;; var metadata.
-                                 attr-map (merge (dissoc attr-map :library))
+                                 attr-map (merge (dissoc attr-map :library :error-code))
                                  docstring (assoc :doc docstring)
                                  (and arglists
                                       (not (:arglists (meta name)))
                                       (not (:arglists attr-map)))
                                  (assoc :arglists (list 'quote arglists))))
-          binding-form `(cfn ~(:library attr-map) ~sym ~argtypes ~rettype)]
+          binding-form (if-let [code (:error-code attr-map)]
+                         `(cfn ~(:library attr-map) ~sym ~argtypes ~rettype {:error-code ~code})
+                         `(cfn ~(:library attr-map) ~sym ~argtypes ~rettype))]
       (if native-fn
         `(def ~name
            (let [~native-fn ~binding-form]
@@ -2553,6 +2606,8 @@
     (try {:prep-cif @(requiring-resolve 'babashka.ffi.impl.libffi/prep-cif)
           :prep-cif-var @(requiring-resolve 'babashka.ffi.impl.libffi/prep-cif-var)
           :call @(requiring-resolve 'babashka.ffi.impl.libffi/call)
+          :capture-available? @(requiring-resolve 'babashka.ffi.impl.libffi/capture-available?)
+          :capture-call @(requiring-resolve 'babashka.ffi.impl.libffi/capture-call)
           :closure-alloc @(requiring-resolve 'babashka.ffi.impl.libffi/closure-alloc)
           :prep-closure-loc @(requiring-resolve 'babashka.ffi.impl.libffi/prep-closure-loc)
           :closure-free @(requiring-resolve 'babashka.ffi.impl.libffi/closure-free)
@@ -2683,7 +2738,7 @@
     :address is a delay of the resolved symbol.
     :argtypes is the signature to print."
     ([lib sym argtypes rettype] (struct-ffm-cfn lib sym argtypes rettype nil))
-    ([lib sym argtypes rettype {:keys [first-variadic address] :as opts}]
+    ([lib sym argtypes rettype {:keys [first-variadic address error-code] :as opts}]
     (let [n (count argtypes)
           void? (= :void rettype)
           alays (mapv layout-of argtypes)
@@ -2705,18 +2760,25 @@
                                          (struct-descriptor alays rlay)
                                          ^"[Ljava.lang.foreign.Linker$Option;"
                                          (into-array java.lang.foreign.Linker$Option
-                                                     (when first-variadic
-                                                       [(java.lang.foreign.Linker$Option/firstVariadicArg
-                                                         first-variadic)]))))
+                                                     (cond-> []
+                                                       first-variadic
+                                                       (conj (java.lang.foreign.Linker$Option/firstVariadicArg
+                                                              first-variadic))
+                                                       error-code
+                                                       (conj (java.lang.foreign.Linker$Option/captureCallState
+                                                              ^"[Ljava.lang.String;"
+                                                              (into-array String [(capture-name error-code)])))))))
           ;; a struct return needs somewhere to land, which the handle takes as
-          ;; its first argument
-          base (if struct-ret? 1 0)
+          ;; its first argument. With :error-code that is the segment for the code
+          lead (cond struct-ret? [:allocator] error-code [:segment] :else [])
+          base (count lead)
+          code-offset (when error-code (capture-offset error-code))
           ;; one slot per handle parameter, so a generated class can call it
           ;; with invokeExact instead of the generic invokeWithArguments
-          slots (into (if struct-ret? [:allocator] [])
+          slots (into lead
                       (map #(if (struct-arg? %) :segment :long))
                       alays)
-          slot-types (into (if struct-ret? [nil] []) argtypes)
+          slot-types (into (mapv (constantly nil) lead) argtypes)
           ret-kind (cond struct-ret? :segment void? :void :else :long)
           exact (when jvm-struct-invoker
                   (jvm-struct-invoker handle slots slot-types ret-kind rettype))
@@ -2772,10 +2834,13 @@
           (let [args (vec args)]
             (when-not (= n (count args)) (arity-error (count args)))
             (clojure.core/with-open [a (Arena/ofConfined)]
-              (let [^objects arr (object-array (+ base n))]
+              (let [^objects arr (object-array (+ base n))
+                    state (when error-code (.allocate a (long capture-size) 8))]
                 (when struct-ret? (aset arr 0 a))
+                (when state (aset arr 0 state))
                 (prepare a arr args)
-                (if call
+                (with-code state code-offset
+                 (if call
                   (let [r (call arr)]
                     (if struct-ret? (decode r) r))
                   ;; more parameters than a generated class takes
@@ -2785,7 +2850,7 @@
                       (let [raw (.invokeWithArguments ^MethodHandle @generic arr)]
                         (cond struct-ret? (decode raw)
                               void? nil
-                              :else (narrow-ret rettype raw)))))))))
+                              :else (narrow-ret rettype raw))))))))))
         {:babashka.ffi/backend :ffm} sym (or (:argtypes opts) argtypes) rettype)))))
 
 (defn- libffi-cif
@@ -2822,14 +2887,16 @@
   is the number of declared parameters."
   ([lib sym argtypes rettype] (libffi-cfn lib sym argtypes rettype nil nil))
   ([lib sym argtypes rettype nfixed] (libffi-cfn lib sym argtypes rettype nfixed nil))
-  ([lib sym argtypes rettype nfixed fnp0]
+  ([lib sym argtypes rettype nfixed fnp0] (libffi-cfn lib sym argtypes rettype nfixed fnp0 nil))
+  ([lib sym argtypes rettype nfixed fnp0 code]
   (let [n (count argtypes)
         void? (= :void rettype)
         ;; the layouts resolve first, so that a bad one is an error even
         ;; where there is no libffi
         alays (mapv layout-of argtypes)
         rlay (if void? {:type :void :size 8 :align 8} (layout-of rettype))
-        {:keys [call]} @libffi
+        {:keys [call capture-call]} @libffi
+        code-offset (when code (capture-offset code))
         ;; the garbage collector releases this arena when the binding
         ;; becomes unreachable: the call below holds the cif segment, and a
         ;; segment keeps its arena reachable
@@ -2841,7 +2908,8 @@
         ;; is never smaller than a word
         base-off (+ rvalue-off (slot-size (long (:size rlay))))
         slot-offs (long-array (butlast (reductions + base-off slot-sizes)))
-        total (long (reduce + base-off slot-sizes))
+        state-off (long (reduce + base-off slot-sizes))
+        total (if code (+ state-off (long capture-size)) state-off)
         ^objects encs (object-array (map-indexed (fn [i lay] (encoder lay (aget slot-offs i)))
                                                  alays))
         decode (when-not void? (decoder rlay rvalue-off))
@@ -2867,9 +2935,12 @@
               ;; the fence keeps the cif segment, and with it the arena,
               ;; reachable while libffi reads them: without it the VM may
               ;; collect the binding during its own call
-              (try (call (.address cif) @fnp (+ base rvalue-off) base)
-                   (finally (java.lang.ref.Reference/reachabilityFence cif)))
-              (when decode (decode scratch))))))
+              (let [state (when code (.asSlice scratch state-off (long capture-size)))]
+                (try (if state
+                       (capture-call state (.address cif) @fnp (+ base rvalue-off) base)
+                       (call (.address cif) @fnp (+ base rvalue-off) base))
+                     (finally (java.lang.ref.Reference/reachabilityFence cif)))
+                (with-code state code-offset (when decode (decode scratch))))))))
       {:babashka.ffi/backend :libffi} sym argtypes rettype))))
 
 ;; -- callbacks ----------------------------------------------------------------

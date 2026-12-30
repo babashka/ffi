@@ -512,8 +512,11 @@
               java-src (slurp (nth generated-files 3))
               upcalls (concat (get-in base ["foreign" "upcalls"])
                               (get-in windows ["foreign" "upcalls"]))]
-          (testing "no FFM downcall descriptors: a trampoline or libffi makes every call"
-            (is (empty? (get-in base ["foreign" "downcalls"]))))
+          (testing "the one FFM downcall is ffi_call with the error code captured"
+            (is (= [{"returnType" "void"
+                  "parameterTypes" ["jlong" "jlong" "jlong" "jlong"]
+                  "options" {"captureCallState" true}}]
+                (get-in base ["foreign" "downcalls"]))))
           (testing "upcalls respect the 2-double family limit"
             (is (every? #(<= (count (filter #{"jdouble"} (get % "parameterTypes"))) 2)
                         upcalls)))
@@ -1481,3 +1484,53 @@
             (Thread/sleep 0 200000))
           (reset! stop true)
           (is (= [0 0 0 0] (mapv deref threads))))))))
+
+(when-not (System/getProperty "babashka.version")
+  (def windows? (str/starts-with? (System/getProperty "os.name") "Windows"))
+
+  (deftest error-code-test
+    (when windows?
+      (ffi/load-library "ucrtbase.dll")
+      (ffi/load-library "kernel32.dll"))
+    (testing "a :string argument and a :pointer result, errno 2 is ENOENT on every platform"
+      (let [[f errno] ((ffi/cfn "fopen" [:string :string] :pointer {:error-code :errno})
+                       "/no/such/file" "r")]
+        (is (ffi/null? f))
+        (is (= 2 errno))))
+    (testing "a :void result is nil"
+      (is (nil? (first ((ffi/cfn "free" [:pointer] :void {:error-code :errno}) nil)))))
+    (testing ":last-error"
+      (if windows?
+        (is (= [0 2] ((ffi/cfn "DeleteFileA" [:string] :int {:error-code :last-error})
+                      "no-such-file")))
+        (is (= [-1 9] ((ffi/cfn "close" [:int] :int {:error-code :last-error}) -1)))))
+    (when-not windows?
+      (testing "a variadic function"
+        (is (= [-1 2] ((ffi/cfn "open" [:string :int :&] :int {:error-code :errno})
+                       "/no/such/file" 0)
+               ((ffi/cfn "open" [:string :int :& :int] :int {:error-code :errno})
+                "/no/such/file" 0 0)))))
+    (testing "18 to 21 arguments"
+      (doseq [n [18 19 20 21]]
+        (let [sig (vec (repeat n :long))
+              ;; a callback takes at most 20 arguments and ignores a 21st
+              cb (ffi/callback (ffi/global-arena) (fn [& xs] (apply + xs)) (vec (take 20 sig)) :long)]
+          (is (= (reduce + (range (min n 20)))
+                 (first (apply (ffi/cfn cb sig :long {:error-code :errno}) (range n))))))))
+    (testing "a library in an atom"
+      (let [lib (atom (ffi/load-library (if windows? "ucrtbase.dll"
+                                            (if (str/starts-with? (System/getProperty "os.name") "Mac")
+                                              "libSystem.dylib" "libc.so.6"))))
+            f (ffi/cfn lib "fopen" [:string :string] :pointer {:error-code :errno})]
+        (is (= 2 (second (f "/no/such/file" "r"))))
+        (reset! lib @lib)
+        (is (= 2 (second (f "/no/such/file" "r"))))))
+    (testing "defcfn removes the option from the var metadata"
+      (let [v (eval `(defcfn ~'c-fopen {:error-code :errno} "fopen" [:string :string] :pointer))]
+        (is (not (contains? (meta v) :error-code)))
+        (is (= 2 (second (@v "/no/such/file" "r"))))))
+    (testing "errors when the binding is made"
+      (is (thrown-with-msg? Exception #"expected :errno or :last-error"
+                            (ffi/cfn "abs" [:int] :int {:error-code :erno})))
+      (is (thrown-with-msg? Exception #"struct return"
+                            (ffi/cfn "div" [:int :int] point {:error-code :errno}))))))

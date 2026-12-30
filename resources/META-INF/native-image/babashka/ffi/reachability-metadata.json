@@ -1,6 +1,12 @@
 {
   "foreign" : {
-    "downcalls" : [ ],
+    "downcalls" : [ {
+      "returnType" : "void",
+      "parameterTypes" : [ "jlong", "jlong", "jlong", "jlong" ],
+      "options" : {
+        "captureCallState" : true
+      }
+    } ],
     "upcalls" : [ {
       "returnType" : "void",
       "parameterTypes" : [ ]
