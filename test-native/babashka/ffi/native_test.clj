@@ -79,6 +79,12 @@
              (reset! stop true)
              @garbage
              bad))
+    (check "a successful call after a failed one returns the code 0" [5 0]
+           (do (failed-open)
+               ((ffi/cfn "abs" [:int] :int {:error-code :errno}) -5)))
+    (check "strtol reports a value out of range through errno only, ERANGE" [34 0]
+           (let [strtol (ffi/cfn "strtoll" [:string :pointer :int] :int64 {:error-code :errno})]
+             [(second (strtol "99999999999999999999" nil 10)) (second (strtol "42" nil 10))]))
     (check "a :void result is nil" nil
            (first ((ffi/cfn "free" [:pointer] :void {:error-code :errno}) nil)))
     (check "a struct argument" 3
@@ -100,7 +106,7 @@
     (do
       (check ":last-error of a Win32 function" [0 2]
              ((ffi/cfn "DeleteFileA" [:string] :int {:error-code :last-error}) "no-such-file"))
-      (check ":last-error of a Winsock function, WSANOTINITIALISED" [-1 10093]
+      (check ":last-error of a Winsock function, WSAENOTSOCK" [-1 10038]
              ((ffi/cfn "closesocket" [:size_t] :int {:error-code :last-error}) 1)))
     (let [close (ffi/cfn "close" [:int] :int {:error-code :last-error})
           plain (ffi/cfn "close" [:int] :int)

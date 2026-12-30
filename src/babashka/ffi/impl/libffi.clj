@@ -4,7 +4,7 @@
   built with BABASHKA_FEATURE_LIBFFI=true. Loading it in an image that does
   not link libffi fails at link time."
   {:no-doc true}
-  (:import [babashka.ffi.impl Libffi LibffiCapture LibffiClosure]))
+  (:import [babashka.ffi.impl Libffi LibffiClosure]))
 
 (set! *warn-on-reflection* true)
 
@@ -23,15 +23,11 @@
   [cif fnp rvalue avalues]
   (Libffi/call (long cif) (long fnp) (long rvalue) (long avalues)))
 
-(defn capture-available?
-  "Returns true if the image exports ffi_call."
-  []
-  (LibffiCapture/available))
-
-(defn capture-call
-  "Calls ffi_call like call and writes the error codes to the segment state."
-  [state cif fnp rvalue avalues]
-  (LibffiCapture/call state (long cif) (long fnp) (long rvalue) (long avalues)))
+(defn call-error-code
+  "Calls ffi_call like call and writes errno and the last error, two ints, to
+  codes."
+  [cif fnp rvalue avalues codes]
+  (Libffi/callErrorCode (long cif) (long fnp) (long rvalue) (long avalues) (long codes)))
 
 (defn closure-alloc
   "Calls ffi_closure_alloc and returns the writable address of the closure.

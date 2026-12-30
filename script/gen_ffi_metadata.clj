@@ -9,8 +9,9 @@
 ;; COUNT-shaped descriptors need registration, not orderings. See the ABI
 ;; note in babashka.ffi. Shapes:
 ;;
-;; - downcalls: ffi_call with the error code captured. Every fixed shape goes
-;;   through a generated trampoline, and a variadic call through libffi
+;; - downcalls: none. Every fixed shape goes through a generated trampoline,
+;;   and a variadic call goes through libffi, so a native image needs no FFM
+;;   downcall descriptor at all
 ;; - upcalls: a longs, b doubles with a+b <= 4 and b <= 2, returns
 ;;   void/long/double; pure-integer upcalls additionally up to arity 6
 ;;   (FSEvents passes six, GLFW's key callback five)
@@ -97,12 +98,11 @@
    (map #(vec (repeat % "jlong")) (range 7 (inc max-int-args)))))
 
 (def downcalls
-  ;; The one FFM downcall of a native image is ffi_call with the error code
-  ;; captured, for :error-code. A fixed shape goes through a generated
-  ;; trampoline, a variadic call and a struct call through libffi.
-  [{"returnType" "void"
-    "parameterTypes" ["jlong" "jlong" "jlong" "jlong"]
-    "options" {"captureCallState" true}}])
+  ;; A native image makes no FFM downcall: a fixed shape goes through a
+  ;; generated trampoline, a variadic call and a struct call through libffi.
+  ;; A build without libffi refuses those calls rather than carrying the
+  ;; descriptors for them.
+  [])
 
 (defn upcalls-for
   ;; same family both sets: <= 4 args, <= 2 doubles, no float, plus

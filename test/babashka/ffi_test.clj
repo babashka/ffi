@@ -512,11 +512,8 @@
               java-src (slurp (nth generated-files 3))
               upcalls (concat (get-in base ["foreign" "upcalls"])
                               (get-in windows ["foreign" "upcalls"]))]
-          (testing "the one FFM downcall is ffi_call with the error code captured"
-            (is (= [{"returnType" "void"
-                  "parameterTypes" ["jlong" "jlong" "jlong" "jlong"]
-                  "options" {"captureCallState" true}}]
-                (get-in base ["foreign" "downcalls"]))))
+          (testing "no FFM downcall descriptors: a trampoline or libffi makes every call"
+            (is (empty? (get-in base ["foreign" "downcalls"]))))
           (testing "upcalls respect the 2-double family limit"
             (is (every? #(<= (count (filter #{"jdouble"} (get % "parameterTypes"))) 2)
                         upcalls)))

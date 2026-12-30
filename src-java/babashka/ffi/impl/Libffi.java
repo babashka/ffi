@@ -21,6 +21,12 @@ public final class Libffi {
     private static native void ffi_call(PointerBase cif, PointerBase fn,
                                         PointerBase rvalue, PointerBase avalues);
 
+    // src-c/ffi_call_error_code.c, linked next to libffi
+    @CFunction(value = "babashka_ffi_call_error_code", transition = Transition.TO_NATIVE)
+    private static native void ffi_call_error_code(PointerBase cif, PointerBase fn,
+                                                   PointerBase rvalue, PointerBase avalues,
+                                                   PointerBase codes);
+
     @CFunction(value = "ffi_prep_cif_var", transition = Transition.TO_NATIVE)
     private static native int ffi_prep_cif_var(PointerBase cif, int abi,
                                                int nfixed, int ntotal,
@@ -60,6 +66,13 @@ public final class Libffi {
     public static void call(long cif, long fn, long rvalue, long avalues) {
         ffi_call(WordFactory.pointer(cif), WordFactory.pointer(fn),
                  WordFactory.pointer(rvalue), WordFactory.pointer(avalues));
+    }
+
+    /** Calls ffi_call and writes errno and the last error, two ints, to codes. */
+    public static void callErrorCode(long cif, long fn, long rvalue, long avalues, long codes) {
+        ffi_call_error_code(WordFactory.pointer(cif), WordFactory.pointer(fn),
+                            WordFactory.pointer(rvalue), WordFactory.pointer(avalues),
+                            WordFactory.pointer(codes));
     }
 
     public static long closureAlloc(long size, long code) {

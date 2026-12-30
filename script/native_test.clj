@@ -56,6 +56,8 @@
   (let [v (System/getenv "BABASHKA_LIBFFI")]
     (when-not (contains? #{nil "" "none"} v) v)))
 
+(def error-code-obj (fs/path out (if (fs/windows?) "error_code.obj" "error_code.o")))
+
 (defn- step [title] (println "==" title))
 
 (defn- classpath
@@ -87,6 +89,14 @@
                    (str "/Fe:" out) (str "/Fo:" out ".obj"))
           (p/shell "cc" "-shared" "-fPIC" (str "-DVERSION=" version) "-o" out version-fixture))))
 
+    (when libffi
+      (step "ffi_call_error_code.c")
+      (if (fs/windows?)
+        (p/shell "cl" "/nologo" "/O2" "/MD" "/c" "src-c/ffi_call_error_code.c"
+                 (str "/Fo:" error-code-obj))
+        (p/shell "cc" "-O2" "-fPIC" "-c" "src-c/ffi_call_error_code.c"
+                 "-o" (str error-code-obj))))
+
     (step "javac")
     (let [sdk (classpath :native)
           cp (str/join fs/path-separator [sdk "test-native" (str classes)])]
@@ -94,7 +104,6 @@
                "src-java/babashka/ffi/impl/FfiTrampoline.java"
                "src-java/babashka/ffi/impl/FfiTrampolineOrdered.java"
                "src-java/babashka/ffi/impl/Libffi.java"
-               "src-java/babashka/ffi/impl/LibffiCapture.java"
                "src-java/babashka/ffi/impl/LibffiClosure.java")
 
       (step "compiling the namespaces")
@@ -129,14 +138,8 @@
                 ["-H:+StaticExecutableWithDynamicLibC"])
               (when libffi
                 (map #(str "-H:NativeLinkerOption=" %)
-                     (if (= "system" libffi)
-                       ["-lffi"]
-                       ;; a static libffi: :error-code looks up ffi_call by name
-                       [(str (fs/absolutize libffi))
-                        (cond (fs/windows?) "/EXPORT:ffi_call"
-                              (str/starts-with? (System/getProperty "os.name") "Mac")
-                              "-Wl,-exported_symbol,_ffi_call"
-                              :else "-Wl,--export-dynamic-symbol=ffi_call")])))
+                     [(str (fs/absolutize error-code-obj))
+                      (if (= "system" libffi) "-lffi" (str (fs/absolutize libffi)))]))
               ["-o" (str (fs/path out "ffi-native-test"))
                "babashka.ffi.native_test"])))
 

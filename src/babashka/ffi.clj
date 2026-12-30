@@ -938,8 +938,6 @@
          ^:private libffi-cfn ^:private libffi-available? ^:private struct-ffm-cfn
          ^:private jvm-cfn)
 
-(declare ^:private libffi)
-
 (def ^:private capture-size
   (.byteSize (java.lang.foreign.Linker$Option/captureStateLayout)))
 
@@ -972,13 +970,9 @@
   (when (vector? rettype)
     (throw (ex-info "babashka.ffi: :error-code does not support a struct return type"
                     {:symbol sym :rettype rettype})))
-  (when native-image?
-    (when-not (libffi-available?)
-      (throw (unsupported-ex sym argtypes rettype
-                             ":error-code in a native image goes through libffi, and this build has none")))
-    (when-not ((:capture-available? @libffi))
-      (throw (unsupported-ex sym argtypes rettype
-                             ":error-code needs an image that exports ffi_call")))))
+  (when (and native-image? (not (libffi-available?)))
+    (throw (unsupported-ex sym argtypes rettype
+                           ":error-code in a native image goes through libffi, and this build has none"))))
 
 (defn- variadic-libffi-cfn
   "A variadic binding through libffi: one cif per distinct tail shape,
@@ -2606,8 +2600,7 @@
     (try {:prep-cif @(requiring-resolve 'babashka.ffi.impl.libffi/prep-cif)
           :prep-cif-var @(requiring-resolve 'babashka.ffi.impl.libffi/prep-cif-var)
           :call @(requiring-resolve 'babashka.ffi.impl.libffi/call)
-          :capture-available? @(requiring-resolve 'babashka.ffi.impl.libffi/capture-available?)
-          :capture-call @(requiring-resolve 'babashka.ffi.impl.libffi/capture-call)
+          :call-error-code @(requiring-resolve 'babashka.ffi.impl.libffi/call-error-code)
           :closure-alloc @(requiring-resolve 'babashka.ffi.impl.libffi/closure-alloc)
           :prep-closure-loc @(requiring-resolve 'babashka.ffi.impl.libffi/prep-closure-loc)
           :closure-free @(requiring-resolve 'babashka.ffi.impl.libffi/closure-free)
@@ -2895,8 +2888,9 @@
         ;; where there is no libffi
         alays (mapv layout-of argtypes)
         rlay (if void? {:type :void :size 8 :align 8} (layout-of rettype))
-        {:keys [call capture-call]} @libffi
-        code-offset (when code (capture-offset code))
+        {:keys [call call-error-code]} @libffi
+        ;; ffi_call_error_code.c writes errno and the last error, two ints
+        code-offset (case code :errno 0 :last-error 4 nil)
         ;; the garbage collector releases this arena when the binding
         ;; becomes unreachable: the call below holds the cif segment, and a
         ;; segment keeps its arena reachable
@@ -2909,7 +2903,7 @@
         base-off (+ rvalue-off (slot-size (long (:size rlay))))
         slot-offs (long-array (butlast (reductions + base-off slot-sizes)))
         state-off (long (reduce + base-off slot-sizes))
-        total (if code (+ state-off (long capture-size)) state-off)
+        total (if code (+ state-off 8) state-off)
         ^objects encs (object-array (map-indexed (fn [i lay] (encoder lay (aget slot-offs i)))
                                                  alays))
         decode (when-not void? (decoder rlay rvalue-off))
@@ -2935,9 +2929,9 @@
               ;; the fence keeps the cif segment, and with it the arena,
               ;; reachable while libffi reads them: without it the VM may
               ;; collect the binding during its own call
-              (let [state (when code (.asSlice scratch state-off (long capture-size)))]
+              (let [state (when code (.asSlice scratch state-off 8))]
                 (try (if state
-                       (capture-call state (.address cif) @fnp (+ base rvalue-off) base)
+                       (call-error-code (.address cif) @fnp (+ base rvalue-off) base (.address state))
                        (call (.address cif) @fnp (+ base rvalue-off) base))
                      (finally (java.lang.ref.Reference/reachabilityFence cif)))
                 (with-code state code-offset (when decode (decode scratch))))))))
