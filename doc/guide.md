@@ -761,12 +761,12 @@ To read into an array you already have, use `read-into!`. It returns the array:
 (ffi/read-into! p :double samples 4096)   ; from byte offset 4096
 ```
 
-To copy a part of an array, pass an index into the array and a number of
-elements after the byte offset:
+To copy a part of an array, pass a byte offset, an index into the array and a
+number of elements. The byte offset 0 is the beginning of the memory at `p`:
 
 ```clojure
-(ffi/read-into! p :double samples 4096 100 50)   ; into elements 100 to 149
-(ffi/write-array p :double samples 4096 100 50)  ; from elements 100 to 149
+(ffi/read-into! p :double samples 0 100 50)   ; into elements 100 to 149 of samples
+(ffi/write-array p :double samples 0 100 50)  ; from elements 100 to 149 of samples
 ```
 
 The type gives the element width and nothing else. `:int`, `:uint` and
