@@ -1749,7 +1749,7 @@
   (or (array-carriers t)
       (throw (ex-info (cond
                         (layout-vector? t)
-                        (str "babashka.ffi: read-array and write-array copy scalars into a Java array;"
+                        (str "babashka.ffi: read-array, read-into! and write-array copy scalars, not layouts;"
                              " for a layout use read and write with " (pr-str [:array t 'n]))
                         (= :string t)
                         "babashka.ffi: :string elements are pointers to bytes elsewhere, which a copy cannot follow; copy :pointer and read each"
@@ -1789,7 +1789,7 @@
                       {:type t :array arr})))
     layout))
 
-(defn- fill-array
+(defn- copy-to-array
   "Copies n elements from p at byte offset into arr, starting at index. Returns arr."
   [p ^ValueLayout layout arr offset index n]
   (let [^MemorySegment seg (accessible-n p n)]
@@ -1808,9 +1808,9 @@
   ([p t arr] (read-into! p t arr 0))
   ([p t arr offset]
    (let [layout (checked-layout t arr)]
-     (fill-array p layout arr offset 0 (java.lang.reflect.Array/getLength arr))))
+     (copy-to-array p layout arr offset 0 (java.lang.reflect.Array/getLength arr))))
   ([p t arr offset index n]
-   (fill-array p (checked-layout t arr) arr offset index n)))
+   (copy-to-array p (checked-layout t arr) arr offset index n)))
 
 (defn- copy-array
   "Copies n elements of Java array arr, starting at index, into seg at byte offset."

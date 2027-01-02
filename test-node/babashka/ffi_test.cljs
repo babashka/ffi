@@ -544,6 +544,9 @@
         (let [end (ffi/slice p 32)]
           (is (= [] (vec (ffi/read-into! end :byte (js/Int8Array. 0)))))
           (is (= [0] (vec (ffi/read-into! end :byte (js/Int8Array. 1) 0 1 0))))))
+      (testing "read-into! rejects a layout"
+        (is (thrown-with-msg? js/Error #"read-into! .* use read and write with"
+                              (ffi/read-into! p [:struct [[:x :int]]] (js/Int32Array. 2)))))
       (testing "read-into! rejects an array of another type and nil"
         (is (thrown-with-msg? js/Error #"int\"? needs" (ffi/read-into! p :int (js/BigInt64Array. 2))))
         (is (thrown-with-msg? js/Error #"got nil" (ffi/read-into! p :int nil))))

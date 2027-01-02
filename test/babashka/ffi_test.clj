@@ -805,6 +805,9 @@
             (let [end (ffi/slice p 32)]
               (is (= [] (vec (read-into! end :byte (byte-array 0)))))
               (is (= [0] (vec (read-into! end :byte (byte-array 1) 0 1 0))))))
+          (testing "read-into! rejects a layout"
+            (is (thrown-with-msg? Exception #"read-into! .* use read and write with"
+                                  (read-into! p [:struct [[:x :int]]] (int-array 2)))))
           (testing "read-into! rejects an array of another type and nil"
             (is (thrown-with-msg? Exception #"int\"? needs" (read-into! p :int (long-array 2))))
             (is (thrown-with-msg? Exception #"got nil" (read-into! p :int nil))))

@@ -1401,7 +1401,7 @@
   (or (array-carriers* t)
       (throw (ex-info (cond
                         (layout-vector? t)
-                        (str "babashka.ffi: read-array and write-array copy scalars into a typed array;"
+                        (str "babashka.ffi: read-array, read-into! and write-array copy scalars, not layouts;"
                              " for a layout use read and write with " (pr-str [:array t 'n]))
                         (= :string t)
                         "babashka.ffi: :string elements are pointers to bytes elsewhere, which a copy cannot follow; copy :pointer and read each"

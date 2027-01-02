@@ -6,7 +6,7 @@ Clojure, babashka and Node.js.
 ## Unreleased
 
 - [#61](https://github.com/babashka/ffi/issues/61): `read-into!` copies elements from memory into an existing array
-- [#62](https://github.com/babashka/ffi/issues/62): `write-array` accepts an index and an element count, to write a part of an array
+- [#62](https://github.com/babashka/ffi/issues/62): `write-array` accepts an index and an element count, to write a range of an array
 
 ## 0.2.4 (2026-12-28)
 

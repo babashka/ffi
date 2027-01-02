@@ -753,7 +753,7 @@ decode each element. Both functions accept an optional byte offset:
 (ffi/read-array p :double 512 4096)   ; 512 doubles from byte offset 4096
 ```
 
-To read into an array you already have, use `read-into!`. It returns the array:
+To read into an existing array, use `read-into!`. It returns the array:
 
 ```clojure
 (def samples (double-array 512))
@@ -761,7 +761,7 @@ To read into an array you already have, use `read-into!`. It returns the array:
 (ffi/read-into! p :double samples 4096)   ; from byte offset 4096
 ```
 
-To copy a part of an array, pass a byte offset, an index into the array and a
+To copy a range of an array, pass a byte offset, an index into the array and a
 number of elements. The byte offset 0 is the beginning of the memory at `p`:
 
 ```clojure
