@@ -564,7 +564,9 @@
       (testing "write-array accepts n 0 at the end of the array"
         (is (nil? (ffi/write-array p :int arr 0 4 0))))
       (testing "write-array rejects an array of another type"
-        (is (thrown-with-msg? js/Error #"int\"? needs" (ffi/write-array p :int (js/BigInt64Array. 2) 0 0 1))))
+        (is (thrown-with-msg? js/Error #"int\"? needs" (ffi/write-array p :int (js/BigInt64Array. 2) 0 0 1)))
+        (is (thrown-with-msg? js/Error #"int\"? needs"
+                              (ffi/write-array (ffi/segment (ffi/address p)) :int (js/BigInt64Array. 2) 0 0 1))))
       (testing "write-array rejects a range outside the memory or the array"
         (doseq [[offset index n] [[8 0 3] [-4 0 1] [0 1 4] [0 -1 2] [0 5 0] [0 0 -1]]]
           (is (thrown? js/Error (ffi/write-array p :int arr offset index n))

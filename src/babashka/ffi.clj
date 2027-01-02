@@ -1834,8 +1834,9 @@
      (copy-array arr 0 (accessible-n p n) layout offset n)
      nil))
   ([p t arr offset index n]
-   (copy-array arr index (accessible-n p n) (checked-layout t arr) offset n)
-   nil))
+   (let [layout (checked-layout t arr)]
+     (copy-array arr index (accessible-n p n) layout offset n)
+     nil)))
 
 (defn copy
   "Copies bytes from pointer src to pointer dst. Without n, copies the byte
