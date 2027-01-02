@@ -44,7 +44,8 @@
   the member's offset and type.
 
   read-array and write-array copy elements of one scalar type between
-  native memory and a Java array of that width, as a memcpy.
+  native memory and a Java array of that width, as a memcpy. read-into! fills
+  an existing array.
 
   Use a layout in a function signature to pass or return a struct by value.
   Represent struct values as maps:
@@ -1748,7 +1749,7 @@
   (or (array-carriers t)
       (throw (ex-info (cond
                         (layout-vector? t)
-                        (str "babashka.ffi: read-array and write-array copy scalars into a Java array;"
+                        (str "babashka.ffi: read-array, read-into! and write-array copy scalars, not layouts;"
                              " for a layout use read and write with " (pr-str [:array t 'n]))
                         (= :string t)
                         "babashka.ffi: :string elements are pointers to bytes elsewhere, which a copy cannot follow; copy :pointer and read each"
@@ -1778,27 +1779,63 @@
      (MemorySegment/copy seg layout (long offset) arr 0 n)
      arr)))
 
+(defn- checked-layout
+  "Returns the value layout of t. Throws if arr is not the Java array for t."
+  ^ValueLayout [t arr]
+  (let [{:keys [layout ^Class class]} (array-carrier t)]
+    (when-not (instance? class arr)
+      (throw (ex-info (str "babashka.ffi: " t " needs " (.getSimpleName class)
+                           ", got " (if (nil? arr) "nil" (.getSimpleName (.getClass ^Object arr))))
+                      {:type t :array arr})))
+    layout))
+
+(defn- copy-to-array
+  "Copies n elements from p at byte offset into arr, starting at index. Returns arr."
+  [p ^ValueLayout layout arr offset index n]
+  (let [^MemorySegment seg (accessible-n p n)]
+    (MemorySegment/copy seg layout (long offset) arr (int index) (int n))
+    arr))
+
+(defn read-into!
+  "Copies elements of type t from pointer p, at byte offset (default 0), into
+  the existing Java array arr. Returns arr.
+
+  Without index and n, fills all of arr. With them, copies n elements into
+  arr, starting at index. offset counts bytes. index and n count elements.
+
+  Copies raw bytes without converting elements, as read-array does. arr must
+  be the Java array that read-array returns for t."
+  ([p t arr] (read-into! p t arr 0))
+  ([p t arr offset]
+   (let [layout (checked-layout t arr)]
+     (copy-to-array p layout arr offset 0 (java.lang.reflect.Array/getLength arr))))
+  ([p t arr offset index n]
+   (copy-to-array p (checked-layout t arr) arr offset index n)))
+
 (defn- copy-array
-  "Copies the first n elements of Java array arr into seg at byte offset."
-  [arr ^MemorySegment seg ^ValueLayout layout offset n]
-  (MemorySegment/copy arr 0 seg layout (long offset) (int n)))
+  "Copies n elements of Java array arr, starting at index, into seg at byte offset."
+  [arr index ^MemorySegment seg ^ValueLayout layout offset n]
+  (MemorySegment/copy arr (int index) seg layout (long offset) (int n)))
 
 (defn write-array
   "Copies Java array arr into memory at pointer p, at byte offset (default
   0), as elements of type t. Returns nil.
+
+  Without index and n, copies all of arr. With them, copies n elements of arr,
+  starting at index. offset counts bytes. index and n count elements.
 
   Copies raw bytes without converting elements. arr must be a Java array
   of the matching type: an int[] for :int, a long[] for :long or :pointer, a
   byte[] for :char."
   ([p t arr] (write-array p t arr 0))
   ([p t arr offset]
-   (let [{:keys [^ValueLayout layout ^Class class]} (array-carrier t)]
-     (when-not (instance? class arr)
-       (throw (ex-info (str "babashka.ffi: " t " needs " (.getSimpleName class)
-                            ", got " (if (nil? arr) "nil" (.getSimpleName (.getClass ^Object arr))))
-                       {:type t :array arr})))
-     (let [n (java.lang.reflect.Array/getLength arr)]
-       (copy-array arr (accessible-n p n) layout offset n))
+   (let [layout (checked-layout t arr)
+         n (java.lang.reflect.Array/getLength arr)]
+     (copy-array arr 0 (accessible-n p n) layout offset n)
+     nil))
+  ([p t arr offset index n]
+   (let [layout (checked-layout t arr)]
+     (copy-array arr index (accessible-n p n) layout offset n)
      nil)))
 
 (defn copy
@@ -2232,7 +2269,7 @@
                          (if init? (<= (count v) n) (= n (count v))))
             (length-error v))
           (if (and array-class (instance? array-class v))
-            (copy-array v seg array-layout offset (count v))
+            (copy-array v 0 seg array-layout offset (count v))
             (let [^objects encs @encs]
               (if (or (vector? v) (some-> v class .isArray))
                 (dotimes [i (count v)] ((aget encs i) arena seg (nth v i)))
@@ -2373,7 +2410,7 @@
       (slow)
 
       (and array-class (instance? array-class v))
-      (copy-array v seg array-layout 0 c)
+      (copy-array v 0 seg array-layout 0 c)
 
       :else
       (let [xs (if (or array? (vector? v)) v (vec v))

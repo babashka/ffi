@@ -3,6 +3,11 @@
 [babashka.ffi](https://github.com/babashka/ffi): call C libraries from
 Clojure, babashka and Node.js.
 
+## Unreleased
+
+- [#61](https://github.com/babashka/ffi/issues/61): `read-into!` copies elements from memory into an existing array
+- [#62](https://github.com/babashka/ffi/issues/62): `write-array` accepts an index and an element count, to write a range of an array
+
 ## 0.2.4 (2026-12-28)
 
 - New: `alloc-from` allocates memory and initializes it with a value. Omitted struct fields are zero. This replaces an `alloc` followed by a `write`

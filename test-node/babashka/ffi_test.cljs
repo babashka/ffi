@@ -525,6 +525,57 @@
           (.writeInt32LE b 9 0)
           (is (= 9 (ffi/read p :int))))))))
 
+(deftest read-into-test
+  (ffi/with-open [arena (ffi/confined-arena)]
+    (let [p (ffi/alloc arena 32)]
+      (ffi/write-array p :int (js/Int32Array. #js [1 2 3 4 5 6 7 8]))
+      (testing "read-into! fills the array and returns it"
+        (let [arr (js/Int32Array. #js [0 0 0])]
+          (is (identical? arr (ffi/read-into! p :int arr)))
+          (is (= [1 2 3] (vec arr)))))
+      (testing "read-into! reads from a byte offset"
+        (is (= [3 4] (vec (ffi/read-into! p :int (js/Int32Array. #js [0 0]) 8)))))
+      (testing "read-into! with index 1 and n 2 leaves the other elements"
+        (is (= [9 3 4 9] (vec (ffi/read-into! p :int (js/Int32Array. #js [9 9 9 9]) 8 1 2)))))
+      (testing "read-into! reads :double from an unaligned address"
+        (ffi/write p :double 1.5 4)
+        (is (= [0.0 1.5] (vec (ffi/read-into! p :double (js/Float64Array. #js [0 0]) 4 1 1)))))
+      (testing "read-into! accepts a zero-size pointer for 0 elements"
+        (let [end (ffi/slice p 32)]
+          (is (= [] (vec (ffi/read-into! end :byte (js/Int8Array. 0)))))
+          (is (= [0] (vec (ffi/read-into! end :byte (js/Int8Array. 1) 0 1 0))))))
+      (testing "read-into! rejects a layout"
+        (is (thrown-with-msg? js/Error #"read-into! .* use read and write with"
+                              (ffi/read-into! p [:struct [[:x :int]]] (js/Int32Array. 2)))))
+      (testing "read-into! rejects an array of another type and nil"
+        (is (thrown-with-msg? js/Error #"int\"? needs" (ffi/read-into! p :int (js/BigInt64Array. 2))))
+        (is (thrown-with-msg? js/Error #"got nil" (ffi/read-into! p :int nil))))
+      (testing "read-into! rejects a range outside the memory or the array"
+        (let [arr (js/Int32Array. #js [9 9 9 9])]
+          (doseq [[offset index n] [[20 0 4] [-4 0 1] [0 1 4] [0 -1 2] [0 5 0] [0 0 -1]]]
+            (is (thrown? js/Error (ffi/read-into! p :int arr offset index n))
+                (str [offset index n])))
+          (is (= [9 9 9 9] (vec arr))))))))
+
+(deftest write-array-range-test
+  (ffi/with-open [arena (ffi/confined-arena)]
+    (let [p (ffi/alloc arena 16)
+          arr (js/Int32Array. #js [1 2 3 4])]
+      (testing "write-array with index 1 and n 2 writes those elements at the byte offset"
+        (is (nil? (ffi/write-array p :int arr 4 1 2)))
+        (is (= [0 2 3 0] (vec (ffi/read-array p :int 4)))))
+      (testing "write-array accepts n 0 at the end of the array"
+        (is (nil? (ffi/write-array p :int arr 0 4 0))))
+      (testing "write-array rejects an array of another type"
+        (is (thrown-with-msg? js/Error #"int\"? needs" (ffi/write-array p :int (js/BigInt64Array. 2) 0 0 1)))
+        (is (thrown-with-msg? js/Error #"int\"? needs"
+                              (ffi/write-array (ffi/segment (ffi/address p)) :int (js/BigInt64Array. 2) 0 0 1))))
+      (testing "write-array rejects a range outside the memory or the array"
+        (doseq [[offset index n] [[8 0 3] [-4 0 1] [0 1 4] [0 -1 2] [0 5 0] [0 0 -1]]]
+          (is (thrown? js/Error (ffi/write-array p :int arr offset index n))
+              (str [offset index n])))
+        (is (= [0 2 3 0] (vec (ffi/read-array p :int 4))))))))
+
 (deftest segment-copy-test
   (ffi/with-open [arena (ffi/confined-arena)]
     (let [src (ffi/alloc arena 16)
