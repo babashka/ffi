@@ -2,8 +2,8 @@
 
 ## Status
 
-Accepted 2026-10-16. `write-string` lands with issue 65. `read-into!` is
-planned.
+Accepted 2026-10-16. `write-string` landed with issue 65, `read-into!` with
+issue 61 and the `write-array` tail with issue 62.
 
 ## Context
 

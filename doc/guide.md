@@ -753,6 +753,22 @@ decode each element. Both functions accept an optional byte offset:
 (ffi/read-array p :double 512 4096)   ; 512 doubles from byte offset 4096
 ```
 
+To read into an array you already have, use `read-into!`. It returns the array:
+
+```clojure
+(def samples (double-array 512))
+(ffi/read-into! p :double samples)        ; fills samples
+(ffi/read-into! p :double samples 4096)   ; from byte offset 4096
+```
+
+To copy a part of an array, pass an index into the array and a number of
+elements after the byte offset:
+
+```clojure
+(ffi/read-into! p :double samples 4096 100 50)   ; into elements 100 to 149
+(ffi/write-array p :double samples 4096 100 50)  ; from elements 100 to 149
+```
+
 The type gives the element width and nothing else. `:int`, `:uint` and
 `:int32` fill an `int[]` with the bits as they are, so a `:uint` above
 `Integer/MAX_VALUE` reads as a negative int. The eight-byte types fill a
@@ -1280,8 +1296,8 @@ JVM:
 - A 64-bit integer returns as a number when it is a safe integer, otherwise
   as a bigint. Arguments accept either.
 - An unsigned 64-bit value reads as unsigned.
-- `read-array` returns a typed array and `write-array` takes one. The
-  eight-byte types use a `BigInt64Array`.
+- The `read-array` function returns a typed array. The `read-into!` and
+  `write-array` functions take one. The eight-byte types use a `BigInt64Array`.
 - `byte-buffer` returns a `Buffer` view.
 - C must call a callback on the JavaScript thread. The function must not
   throw and must not return a promise.

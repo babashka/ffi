@@ -32,8 +32,8 @@
   Use ffi/with-open to close an arena. It closes the arena when the body returns, so do not return
   a promise that still uses the arena.
 
-  Layouts, place, read-array, write-array, copy and clone work as on the
-  JVM. read-array returns a typed array.
+  Layouts, place, read-array, read-into!, write-array, copy and clone work as
+  on the JVM. read-array returns a typed array.
 
   node:ffi does not support these, and cfn throws for each:
 
@@ -1431,24 +1431,60 @@
        (new ctor 0)
        (new ctor (.toArrayBuffer nffi (+ (.-addr p) (js/BigInt offset)) bytes true))))))
 
+(defn- check-array
+  "Throws if arr is not the typed array for t, or if n elements from index leave it."
+  [t arr index n]
+  (let [ctor (array-carrier t)]
+    (when-not (instance? ctor arr)
+      (throw (ex-info (str "babashka.ffi: " t " needs " (.-name ctor)
+                           ", got " (if (nil? arr) "nil" (.. arr -constructor -name)))
+                      {:type t :array arr})))
+    (when (or (neg? index) (neg? n) (> (+ index n) (.-length arr)))
+      (throw (ex-info (str "babashka.ffi: out of bounds: " n " elements at index " index
+                           " of an array with length " (.-length arr))
+                      {:array arr :index index :n n})))))
+
+(defn read-into!
+  "Copies elements of type t from pointer p, at byte offset (default 0), into
+  the existing typed array arr. Returns arr.
+
+  Without index and n, fills all of arr. With them, copies n elements into
+  arr, starting at index. offset counts bytes. index and n count elements.
+
+  The copy is a memcpy, as in read-array, and arr must be the typed array that
+  read-array returns for t."
+  ([p t arr] (read-into! p t arr 0))
+  ([p t arr offset] (read-into! p t arr offset 0 (if (nil? arr) 0 (.-length arr))))
+  ([p t arr offset index n]
+   (check-array t arr index n)
+   (let [^Pointer p (accessible-n p n)
+         width (sizes* t)
+         bytes (* n width)]
+     (check-bounds p offset bytes)
+     (when (pos? bytes)
+       (.set (js/Uint8Array. (.-buffer arr) (+ (.-byteOffset arr) (* index width)) bytes)
+             (.toBuffer nffi (+ (.-addr p) (js/BigInt offset)) bytes false)))
+     arr)))
+
 (defn write-array
   "Copies typed array arr into memory at pointer p, at byte offset (default
   0), as elements of type t. Returns nil.
+
+  Without index and n, copies all of arr. With them, copies n elements of arr,
+  starting at index. offset counts bytes. index and n count elements.
 
   The copy is a memcpy, as in read-array, and the array must be the typed
   array for the type: an Int32Array for :int, a BigInt64Array for :long or
   :pointer, an Int8Array for :char."
   ([p t arr] (write-array p t arr 0))
-  ([p t arr offset]
-   (let [ctor (array-carrier t)]
-     (when-not (instance? ctor arr)
-       (throw (ex-info (str "babashka.ffi: " t " needs " (.-name ctor)
-                            ", got " (if (nil? arr) "nil" (.. arr -constructor -name)))
-                       {:type t :array arr})))
-     (let [p (accessible-n p (.-byteLength arr))]
-       (check-bounds p offset (.-byteLength arr))
-       (when (pos? (.-byteLength arr))
-         (.exportArrayBufferView nffi arr (+ (.-addr p) (js/BigInt offset)) (.-byteLength arr))))
+  ([p t arr offset] (write-array p t arr offset 0 (if (nil? arr) 0 (.-length arr))))
+  ([p t arr offset index n]
+   (check-array t arr index n)
+   (let [^Pointer p (accessible-n p n)
+         bytes (* n (sizes* t))]
+     (check-bounds p offset bytes)
+     (when (pos? bytes)
+       (.exportArrayBufferView nffi (.subarray arr index (+ index n)) (+ (.-addr p) (js/BigInt offset)) bytes))
      nil)))
 
 (defn copy
