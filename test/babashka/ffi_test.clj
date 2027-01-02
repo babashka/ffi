@@ -778,38 +778,46 @@
             (is (thrown? Exception (read-array p :int 17)))
             (is (thrown? Exception (write-array p :long (long-array 9))))))))))
 
+;; read-into! and the index and count of write-array arrived together.
+
+(def read-into?
+  (delay (boolean (resolve 'babashka.ffi/read-into!))))
+
 (deftest read-into-test
-  (when-not (System/getProperty "babashka.version")
-    (with-open [arena (ffi/confined-arena)]
-      (let [p (ffi/alloc arena 32)]
-        (ffi/write-array p :int (int-array [1 2 3 4 5 6 7 8]))
-        (testing "read-into! fills the array and returns it"
-          (let [arr (int-array [0 0 0])]
-            (is (identical? arr (ffi/read-into! p :int arr)))
-            (is (= [1 2 3] (vec arr)))))
-        (testing "read-into! reads from a byte offset"
-          (is (= [3 4] (vec (ffi/read-into! p :int (int-array [0 0]) 8)))))
-        (testing "read-into! with index 1 and n 2 leaves the other elements"
-          (is (= [9 3 4 9] (vec (ffi/read-into! p :int (int-array [9 9 9 9]) 8 1 2)))))
-        (testing "read-into! reads :double from an unaligned address"
-          (ffi/write p :double 1.5 4)
-          (is (= [0.0 1.5] (vec (ffi/read-into! p :double (double-array [0 0]) 4 1 1)))))
-        (testing "read-into! accepts a zero-size pointer for 0 elements"
-          (let [end (ffi/slice p 32)]
-            (is (= [] (vec (ffi/read-into! end :byte (byte-array 0)))))
-            (is (= [0] (vec (ffi/read-into! end :byte (byte-array 1) 0 1 0))))))
-        (testing "read-into! rejects an array of another type and nil"
-          (is (thrown-with-msg? Exception #"int\"? needs" (ffi/read-into! p :int (long-array 2))))
-          (is (thrown-with-msg? Exception #"got nil" (ffi/read-into! p :int nil))))
-        (testing "read-into! rejects a range outside the memory or the array"
-          (let [arr (int-array [9 9 9 9])]
-            (doseq [[offset index n] [[20 0 4] [-4 0 1] [0 1 4] [0 -1 2] [0 5 0] [0 0 -1]]]
-              (is (thrown? Exception (ffi/read-into! p :int arr offset index n))
-                  (str [offset index n])))
-            (is (= [9 9 9 9] (vec arr)))))))))
+  (if-not @read-into?
+    (println "read-into! skipped: this babashka predates read-into!")
+    (let [read-into! (resolve 'babashka.ffi/read-into!)]
+      (with-open [arena (ffi/confined-arena)]
+        (let [p (ffi/alloc arena 32)]
+          (ffi/write-array p :int (int-array [1 2 3 4 5 6 7 8]))
+          (testing "read-into! fills the array and returns it"
+            (let [arr (int-array [0 0 0])]
+              (is (identical? arr (read-into! p :int arr)))
+              (is (= [1 2 3] (vec arr)))))
+          (testing "read-into! reads from a byte offset"
+            (is (= [3 4] (vec (read-into! p :int (int-array [0 0]) 8)))))
+          (testing "read-into! with index 1 and n 2 leaves the other elements"
+            (is (= [9 3 4 9] (vec (read-into! p :int (int-array [9 9 9 9]) 8 1 2)))))
+          (testing "read-into! reads :double from an unaligned address"
+            (ffi/write p :double 1.5 4)
+            (is (= [0.0 1.5] (vec (read-into! p :double (double-array [0 0]) 4 1 1)))))
+          (testing "read-into! accepts a zero-size pointer for 0 elements"
+            (let [end (ffi/slice p 32)]
+              (is (= [] (vec (read-into! end :byte (byte-array 0)))))
+              (is (= [0] (vec (read-into! end :byte (byte-array 1) 0 1 0))))))
+          (testing "read-into! rejects an array of another type and nil"
+            (is (thrown-with-msg? Exception #"int\"? needs" (read-into! p :int (long-array 2))))
+            (is (thrown-with-msg? Exception #"got nil" (read-into! p :int nil))))
+          (testing "read-into! rejects a range outside the memory or the array"
+            (let [arr (int-array [9 9 9 9])]
+              (doseq [[offset index n] [[20 0 4] [-4 0 1] [0 1 4] [0 -1 2] [0 5 0] [0 0 -1]]]
+                (is (thrown? Exception (read-into! p :int arr offset index n))
+                    (str [offset index n])))
+              (is (= [9 9 9 9] (vec arr))))))))))
 
 (deftest write-array-range-test
-  (when-not (System/getProperty "babashka.version")
+  (if-not @read-into?
+    (println "write-array range skipped: this babashka predates it")
     (with-open [arena (ffi/confined-arena)]
       (let [p (ffi/alloc arena 16)
             arr (int-array [1 2 3 4])]
