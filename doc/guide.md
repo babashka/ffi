@@ -765,8 +765,10 @@ To copy a part of an array, pass a byte offset, an index into the array and a
 number of elements. The byte offset 0 is the beginning of the memory at `p`:
 
 ```clojure
-(ffi/read-into! p :double samples 0 100 50)   ; into elements 100 to 149 of samples
-(ffi/write-array p :double samples 0 100 50)  ; from elements 100 to 149 of samples
+;; copies 50 doubles from p to samples, starting at index 100
+(ffi/read-into! p :double samples 0 100 50)
+;; copies 50 doubles from samples, starting at index 100, to p
+(ffi/write-array p :double samples 0 100 50)
 ```
 
 The type gives the element width and nothing else. `:int`, `:uint` and
